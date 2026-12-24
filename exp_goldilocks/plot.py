@@ -286,9 +286,10 @@ def plot_clean_vs_noisy_pareto(
     fig, axes = plt.subplots(1, 2, figsize=(12.6, 5.1), dpi=220)
     fig.patch.set_facecolor("white")
 
+    nf_noisy = float(noisy_results.get("config", {}).get("dataset", {}).get("spike_noise_frac", 0.05))
     panels = [
         (axes[0], clean_results, "A. Clean Corpus (0% Alien Spikes)"),
-        (axes[1], noisy_results, "B. Noisy Corpus (5% Alien-Span Spikes)"),
+        (axes[1], noisy_results, f"B. Noisy Corpus ({nf_noisy * 100:.0f}% Alien-Span Spikes)"),
     ]
 
     # Compute shared y-limits for fair direct visual comparison
@@ -333,11 +334,15 @@ def plot_clean_vs_noisy_pareto(
                 label=st["label"],
             )
             acc_tag = f"\n({acc * 100:.1f}% acc)" if acc is not None else ""
-            # Place labels on alternating sides relative to median x to avoid collisions
-            side = -1 if idx % 2 == 0 else 1
-            ox = side * 12
-            oy = 10 if idx == 0 else (-8 if idx == len(points_sorted) - 1 else (6 if idx % 2 else -6))
-            ha = "right" if side < 0 else "left"
+            # Deterministic non-overlapping offsets per arm
+            arm_offsets = {
+                "uniform": (-12, -22, "right"),
+                "hard_top": (14, -18, "left"),
+                "goldilocks_band": (-12, 18, "right"),
+                "pedagogical_low": (14, 14, "left"),
+                "goldilocks_quantile": (-14, -4, "right"),
+            }
+            ox, oy, ha = arm_offsets.get(arm_name, (12, 0, "left"))
             ax.annotate(
                 f"{st['label'].split(' (')[0]}{acc_tag}",
                 xy=(drift, delta),
@@ -468,7 +473,18 @@ def plot_noise_crossover(
     first_res = sweep_sorted[0][1]
     cfg = first_res["config"]
     model_short = str(cfg.get("model", "")).split("/")[-1]
-    n_tok = int(first_res.get("token_counts", {}).get("train_active_tokens", 0)) * int(cfg.get("epochs", 1))
+    tc_info = first_res.get("token_counts", {})
+    n_tok = int(tc_info.get("train_active", tc_info.get("train_active_tokens", 0))) * int(cfg.get("epochs", 1))
+    # Zoom y-limits cleanly on the 4 well-behaved arms + show goldilocks_quantile with note if out-of-range
+    axes[0].set_ylim(-0.33, 0.05)
+    axes[1].set_ylim(-0.03, 0.16)
+    axes[2].set_ylim(-0.36, 0.05)
+    axes[0].text(
+        0.97, 0.96,
+        "Note: Goldilocks Quantile\nstarts at +0.63 (0%) / +0.32 (5%)",
+        transform=axes[0].transAxes, ha="right", va="top", fontsize=7.8,
+        color="#B45309", bbox=dict(boxstyle="round,pad=0.25", facecolor="#FFFBEB", edgecolor="#FCD34D", alpha=0.92),
+    )
     fig.suptitle(
         f"Surprisal-Gated Mid-Training Noise Crossover ({model_short}, ~{n_tok:,} train toks/arm, matched mean(w)=1.0)",
         fontsize=12.0,
