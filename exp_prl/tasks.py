@@ -262,9 +262,26 @@ def build_naive_teacher_prompt(problem: str, gold_answer: str) -> str:
     )
 
 
-def build_pedagogical_teacher_prompt(problem: str, gold_answer: str) -> str:
+def build_pedagogical_teacher_prompt(
+    problem: str, gold_answer: str, *, explicit_teacher_think: bool = False
+) -> str:
     """Appendix D Pedagogical Thinking teacher prompt from Pedagogical RL."""
     if _is_processbench(problem):
+        if explicit_teacher_think:
+            return (
+                "You are a teacher. You are given a math problem, a step-by-step candidate solution, "
+                "AND the true 0-based index of the FIRST erroneous step (-1 means every step is correct). "
+                "A student will see ONLY the problem and candidate solution (never the label).\n"
+                "Write your reply in EXACTLY three concise parts:\n"
+                "1. An opening <teacher_think> tag and closing </teacher_think> tag with brief private "
+                "notes (3-5 sentences) verifying why that step fails (or why all steps hold).\n"
+                "2. An opening <student_thinking> tag and closing </student_thinking> tag containing "
+                "concise step-by-step verification in the student's own voice from Step 0 forward, "
+                "deriving the verdict naturally. NEVER mention the teacher, hint, reference, or given label.\n"
+                "3. After the closing tag, the final integer index prefixed with '#### '.\n\n"
+                f"Problem:\n{problem}\n\n"
+                f"The correct first-error step index is {gold_answer} (-1 means all steps are correct)."
+            )
         return (
             "You are a teacher. You are given a math problem, a step-by-step candidate solution, "
             "AND the true 0-based index of the FIRST erroneous step (-1 means every step is correct). "

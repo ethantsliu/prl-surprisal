@@ -1086,14 +1086,12 @@ def run_arm_prl(
         )
         batch_tasks = [train_tasks[int(i)] for i in batch_indices]
         t_prompts = [
-            render_chat_prompt(
+            render_student_prompt_tokens(
                 sess.renderer,
-                [
-                    {
-                        "role": "user",
-                        "content": build_pedagogical_teacher_prompt(t.problem, t.gold_answer),
-                    }
-                ],
+                build_pedagogical_teacher_prompt(
+                    t.problem, t.gold_answer, explicit_teacher_think=args.student_no_think
+                ),
+                student_no_think=args.student_no_think,
             )
             for t in batch_tasks
         ]
@@ -1114,7 +1112,7 @@ def run_arm_prl(
         acc_flags: List[int] = []
         total_toks_all: List[int] = []
 
-        implicit_think = model_uses_implicit_think(sess.model_id)
+        implicit_think = (not args.student_no_think) and model_uses_implicit_think(sess.model_id)
         for g_idx, (task, grp) in enumerate(zip(batch_tasks, groups)):
             for r_idx, rollout in enumerate(grp):
                 total_toks_all.append(len(rollout.tokens))
@@ -1230,14 +1228,12 @@ def run_arm_prl(
 
     # ---- Step 2: Sample demonstrations from trained teacher ----
     all_t_prompts = [
-        render_chat_prompt(
+        render_student_prompt_tokens(
             sess.renderer,
-            [
-                {
-                    "role": "user",
-                    "content": build_pedagogical_teacher_prompt(t.problem, t.gold_answer),
-                }
-            ],
+            build_pedagogical_teacher_prompt(
+                t.problem, t.gold_answer, explicit_teacher_think=args.student_no_think
+            ),
+            student_no_think=args.student_no_think,
         )
         for t in train_tasks
     ]
@@ -1252,7 +1248,7 @@ def run_arm_prl(
         )
     )
 
-    implicit_think = model_uses_implicit_think(sess.model_id)
+    implicit_think = (not args.student_no_think) and model_uses_implicit_think(sess.model_id)
     demo_candidates: List[Tuple[MathTask, str, str, str]] = []
     total_gen = 0
     for task, grp in zip(train_tasks, demo_groups):
