@@ -386,19 +386,126 @@ def plot_clean_vs_noisy_pareto(
     return output_path
 
 
+def plot_noise_crossover(
+    sweep_results: List[tuple[float, Dict[str, Any]]],
+    output_path: Path,
+) -> Path:
+    """Plot a 3-panel crossover curve across noise fractions {0%, 5%, 15%, 30%}."""
+    sweep_sorted = sorted(sweep_results, key=lambda x: x[0])
+    noise_pcts = [nf * 100.0 for nf, _ in sweep_sorted]
+
+    plt.rcParams.update(
+        {
+            "font.size": 10,
+            "axes.titlesize": 11,
+            "axes.titleweight": "bold",
+            "axes.labelsize": 10,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+        }
+    )
+
+    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.8), dpi=220)
+    fig.patch.set_facecolor("white")
+
+    arms_order = ["uniform", "hard_top", "pedagogical_low", "goldilocks_band", "goldilocks_quantile"]
+    for arm_name in arms_order:
+        st = ARM_STYLES.get(arm_name, {"label": arm_name, "color": "#111827", "marker": "o", "ls": "-"})
+        xs, ys_target, ys_anchor, ys_gold = [], [], [], []
+        for nf, res in sweep_sorted:
+            if arm_name not in res.get("arms", {}):
+                continue
+            base = res["base_eval"]
+            arm_res = res["arms"][arm_name]
+            xs.append(nf * 100.0)
+            ys_target.append(
+                float(arm_res["target_eval"]["token_mean_nll"])
+                - float(base["target_eval"]["token_mean_nll"])
+            )
+            ys_anchor.append(
+                float(arm_res["anchor_eval"]["token_mean_nll"])
+                - float(base["anchor_eval"]["token_mean_nll"])
+            )
+            ys_gold.append(
+                float(arm_res["target_eval"]["buckets"]["goldilocks"]["mean_nll"])
+                - float(base["target_eval"]["buckets"]["goldilocks"]["mean_nll"])
+            )
+        if not xs:
+            continue
+        kw = dict(
+            color=st["color"],
+            marker=st["marker"],
+            linestyle=st.get("ls", "-"),
+            linewidth=2.2,
+            markersize=7.5,
+            label=st["label"],
+        )
+        axes[0].plot(xs, ys_target, **kw)
+        axes[1].plot(xs, ys_anchor, **kw)
+        axes[2].plot(xs, ys_gold, **kw)
+
+    titles = [
+        "A. Clean Target NLL Δ (lower = better)",
+        "B. Forgetting Anchor Drift (lower = less forgetting)",
+        "C. Goldilocks Bucket (0.3–3.5 nats) NLL Δ",
+    ]
+    ylabels = [
+        "Held-Out Target NLL Δ (nats)",
+        "WikiText-2 Anchor NLL Drift (nats)",
+        "Goldilocks-Bucket NLL Δ (nats)",
+    ]
+    for ax, title, yl in zip(axes, titles, ylabels):
+        ax.axhline(0.0, color="#94A3B8", linestyle="--", linewidth=0.9)
+        ax.grid(True, linestyle=":", alpha=0.45)
+        ax.set_xticks(noise_pcts)
+        ax.set_xticklabels([f"{p:.0f}%" for p in noise_pcts])
+        ax.set_xlabel("Corrupted / Alien-Span Noise in Training Corpus")
+        ax.set_ylabel(yl)
+        ax.set_title(title)
+
+    axes[0].legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=8.5, loc="best")
+
+    first_res = sweep_sorted[0][1]
+    cfg = first_res["config"]
+    model_short = str(cfg.get("model", "")).split("/")[-1]
+    n_tok = int(first_res.get("token_counts", {}).get("train_active_tokens", 0)) * int(cfg.get("epochs", 1))
+    fig.suptitle(
+        f"Surprisal-Gated Mid-Training Noise Crossover ({model_short}, ~{n_tok:,} train toks/arm, matched mean(w)=1.0)",
+        fontsize=12.0,
+        fontweight="bold",
+        y=0.99,
+    )
+    plt.tight_layout(rect=[0, 0, 1, 0.93])
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=220)
+    plt.close(fig)
+    return output_path
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Plot Goldilocks CPT experiment summary.")
-    p.add_argument("--results", type=Path, required=True)
+    p.add_argument("--results", type=Path, default=None)
     p.add_argument("--cache", type=Path, default=None)
     p.add_argument("--compare-clean", type=Path, default=None, help="Optional clean results.json for 2-panel Pareto comparison")
+    p.add_argument("--noise-sweep", type=Path, nargs="+", default=None, help="List of results.json files across noise fractions")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
 
-    results = json.loads(args.results.read_text())
-    if args.compare_clean is not None:
+    if args.noise_sweep:
+        sweep = []
+        for rp in args.noise_sweep:
+            r = json.loads(rp.read_text())
+            nf = float(r.get("config", {}).get("dataset", {}).get("spike_noise_frac", 0.0))
+            sweep.append((nf, r))
+        plot_noise_crossover(sweep, args.out)
+    elif args.compare_clean is not None:
+        assert args.results is not None
+        results = json.loads(args.results.read_text())
         clean_res = json.loads(args.compare_clean.read_text())
         plot_clean_vs_noisy_pareto(clean_res, results, args.out)
     else:
+        assert args.results is not None
+        results = json.loads(args.results.read_text())
         cache_path = args.cache or (args.results.parent / "surprisal_cache.json")
         plot_goldilocks_summary(results, cache_path, args.out)
     print(f"Saved {args.out}")

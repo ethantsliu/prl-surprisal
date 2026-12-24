@@ -796,30 +796,47 @@ def run_experiment(args: argparse.Namespace) -> Dict[str, Any]:
         flush=True,
     )
 
+    # Close initial prefill/base-eval session before training arms
+    try:
+        res_close = session.service.close("success", detail="base eval complete")
+        if hasattr(res_close, "result"):
+            res_close.result()
+    except Exception:
+        pass
+
     # Step 3: Train & evaluate all matched-budget arms (optionally in parallel)
     remaining_arms = [a for a in args.arms if a not in results["arms"]]
     def _run_one(arm_name: str) -> Tuple[str, Dict[str, Any]]:
-        res = train_and_eval_arm(
-            session,
-            bundle,
-            train_surprisals,
-            base_target_surprisals,
-            arm_name,
-            epochs=args.epochs,
-            batch_size=args.batch_size,
-            lr=args.lr,
-            rank=args.rank,
-            seed=args.seed,
-            keep_frac=args.keep_frac,
-            low_nats=args.low_nats,
-            high_nats=args.high_nats,
-            kappa=args.kappa,
-            eval_chunk_size=args.eval_chunk_size,
-            n_acc_eval=args.n_acc_eval,
-            acc_max_tokens=args.acc_max_tokens,
-            skip_accuracy=args.skip_accuracy,
-        )
-        return arm_name, res
+        arm_session = BudgetedTinkerSession(args.model, budget)
+        try:
+            res = train_and_eval_arm(
+                arm_session,
+                bundle,
+                train_surprisals,
+                base_target_surprisals,
+                arm_name,
+                epochs=args.epochs,
+                batch_size=args.batch_size,
+                lr=args.lr,
+                rank=args.rank,
+                seed=args.seed,
+                keep_frac=args.keep_frac,
+                low_nats=args.low_nats,
+                high_nats=args.high_nats,
+                kappa=args.kappa,
+                eval_chunk_size=args.eval_chunk_size,
+                n_acc_eval=args.n_acc_eval,
+                acc_max_tokens=args.acc_max_tokens,
+                skip_accuracy=args.skip_accuracy,
+            )
+            return arm_name, res
+        finally:
+            try:
+                rc = arm_session.service.close("success", detail=f"arm {arm_name} complete")
+                if hasattr(rc, "result"):
+                    rc.result()
+            except Exception:
+                pass
 
     workers = max(1, min(int(args.parallel_arms), max(1, len(remaining_arms))))
     if workers == 1:
