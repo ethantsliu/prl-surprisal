@@ -7,3 +7,5 @@ runs/
 *.pdf
 .env
 *.secret
+drafts/
+src/

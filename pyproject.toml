@@ -1,9 +1,9 @@
 [project]
 name = "tinker-surprisal-lab"
 version = "0.1.0"
-description = "Add your description here"
+description = "Pedagogical RL and surprisal-gated continued pretraining experiments on Tinker"
 authors = [
-    { name = "Ethan Liu", email = "ethantsliu@gmail.com" }
+    { name = "Ethan Liu", email = "ethantsliu@berkeley.edu" }
 ]
 requires-python = ">=3.12"
 dependencies = [
