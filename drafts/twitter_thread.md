@@ -1,9 +1,9 @@
 # Twitter/X Thread Draft — Pedagogical RL & Surprisal-Gated Mid-Training ($48.27 on Tinker, zero GPUs)
 
 ## Tweet 1 (Hook + Hero Visual: `runs/exp_prl_aime_two_seed.png` or ProcessBench comparison)
-I spent $48.27 on Tinker (zero local GPUs) stress-testing MIT OASYS Lab's Pedagogical RL—and porting its exact token-surprisal gate to mid-training against RHO-1 and uniform CPT.
+All experiments were conducted on Tinker, using less than $50 USD of compute ($48.27, zero local GPUs): I stress-tested MIT OASYS Lab's Pedagogical RL and ported its exact token-surprisal gate to mid-training against RHO-1 and uniform CPT.
 
-Short version: surprisal gating & PRL really work, *but* only in specific regimes. Here are the 4 surprises we found (including a confound we caught in our own AIME run): 🧵
+Short version: PRL and surprisal gating both work, *but* only in narrow regimes. Here are the 4 surprises we found (including a confound we caught in our own AIME run): 🧵
 
 ## Tweet 2 (AIME + Honest Confound Catch)
 1/ On real AIME (Nemotron-30B-A3B, 2 seeds = 90 held-out problems, 3K cap):
