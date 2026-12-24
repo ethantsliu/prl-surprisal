@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <script>
+    // Restore the chosen theme before the page is painted.
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem('theme') === 'dark' ? 'dark' : 'light';
+    } catch { document.documentElement.dataset.theme = 'light'; }
+  </script>
+  <title>Does Pedagogical RL (and Surprisal Gating) Actually Pay Off? | Ethan Liu</title>
+  <link rel="preload" href="fonts/cmunrm.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  <style>
+    .essay-container {
+      width: 100%;
+      margin: 2.2rem auto 3rem;
+      padding: 0 1rem;
+      text-align: left;
+    }
+
+    .essay-title {
+      font-size: 1.32rem;
+      font-family: var(--serif-stack);
+      font-weight: 400;
+      color: var(--text);
+      margin-bottom: 0.55rem;
+      letter-spacing: -0.3px;
+    }
+
+    .essay-meta {
+      font-size: 0.92rem;
+      color: var(--muted);
+      margin-bottom: 1.9rem;
+      font-family: var(--serif-stack);
+    }
+
+    .essay-content p {
+      margin-bottom: 1.05rem;
+      font-size: 1.14rem;
+      line-height: 1.8;
+      color: var(--text);
+    }
+
+    .essay-content h2 {
+      font-size: 1.25rem;
+      margin-top: 1.75rem;
+      margin-bottom: 0.5rem;
+      font-weight: 400;
+      color: var(--text);
+      letter-spacing: -0.2px;
+    }
+
+    .essay-content b, .essay-content strong {
+      font-weight: 600;
+      font-synthesis-weight: none;
+    }
+
+    .essay-content code {
+      font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+      background: rgba(128, 128, 128, 0.12);
+      padding: 0.1em 0.3em;
+      border-radius: 3px;
+      font-size: 0.9em;
+    }
+
+    .essay-content table {
+      border-collapse: collapse;
+      margin: 1.2rem auto;
+      font-size: 0.96rem;
+      color: var(--text);
+    }
+
+    .essay-content th, .essay-content td {
+      padding: 0.42rem 0.72rem;
+      border-bottom: 1px solid var(--muted);
+      text-align: right;
+    }
+
+    .essay-content th:first-child, .essay-content td:first-child {
+      text-align: left;
+    }
+
+    .essay-content ul {
+      margin: 1rem 0;
+      padding-left: 1.4rem;
+      font-size: 1.1rem;
+      line-height: 1.75;
+    }
+
+    .essay-content ul li {
+      margin-bottom: 0.4rem;
+    }
+
+    .math-block {
+      margin: 1.3rem 0;
+      overflow-x: auto;
+    }
+
+    .back-link {
+      display: inline-block;
+      margin-bottom: 1.8rem;
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.92rem;
+      transition: color 0.2s ease;
+    }
+
+    .back-link:hover {
+      color: var(--muted);
+      text-decoration: underline;
+    }
+
+    .essay-content .chart { width: 100%; max-width: 720px; height: auto; display: block; margin: 1.6rem auto; }
+    .chart text { fill: var(--text); font-family: inherit; }
+    .chart .ax { stroke: var(--muted); stroke-width: 1; }
+    .chart .grid { stroke: var(--muted); stroke-width: 0.5; opacity: 0.22; }
+    .chart .tick { font-size: 12px; fill: var(--muted); }
+    .chart .lbl { font-size: 13px; fill: var(--muted); }
+    .chart .vlbl { font-size: 12px; fill: var(--text); }
+    .chart .b1 { fill: var(--muted); }
+    .chart .b2 { fill: var(--accent); }
+    .chart .b3 { fill: var(--accent); opacity: 0.45; }
+    .chart .l1 { stroke: var(--text); stroke-width: 1.5; fill: none; }
+    .chart .l2 { stroke: var(--accent); stroke-width: 1.5; fill: none; }
+    .chart .l3 { stroke: var(--muted); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+    .chart .d1 { fill: var(--text); }
+    .chart .d2 { fill: var(--accent); }
+    .chart .d3 { fill: var(--muted); }
+    .chart .fpline { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 6 4; }
+  </style>
+  <link rel="stylesheet" href="clouds.css?v=23" />
+  <script src="site.js?v=2" defer></script>
+</head>
+<body data-pond="off" class="cloud-site">
+  <div class="header-cranes" aria-hidden="true"></div>
+  <div class="page-wrapper page-essay-wide">
+    <header class="header-container">
+      <div class="header-top">
+        <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch to dark theme">
+          <svg class="sun-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="12" cy="12" r="5" stroke="currentColor" stroke-width="2"/>
+            <line x1="12" y1="1" x2="12" y2="3" stroke="currentColor" stroke-width="2"/>
+            <line x1="12" y1="21" x2="12" y2="23" stroke="currentColor" stroke-width="2"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" stroke="currentColor" stroke-width="2"/>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" stroke="currentColor" stroke-width="2"/>
+            <line x1="1" y1="12" x2="3" y2="12" stroke="currentColor" stroke-width="2"/>
+            <line x1="21" y1="12" x2="23" y2="12" stroke="currentColor" stroke-width="2"/>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" stroke="currentColor" stroke-width="2"/>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" stroke="currentColor" stroke-width="2"/>
+          </svg>
+          <svg class="moon-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" stroke="currentColor" stroke-width="2"/>
+          </svg>
+        </button>
+        <div class="dropdown" id="dropdown">
+          <button class="dropdown-btn" id="dropdownBtn" type="button" aria-controls="dropdownContent" aria-expanded="false">天</button>
+          <div class="dropdown-content" id="dropdownContent">
+            <a href="/">about</a>
+            <a href="work">work</a>
+            <a href="research">research</a>
+            <a href="archive" style="color: var(--accent); text-decoration: underline;">archive</a>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="main-content">
+      <div class="essay-container essay-wide">
+        <a href="archive" class="back-link">&larr; back to archive</a>
+        <h1 class="essay-title">Does Pedagogical RL (and Surprisal Gating) Actually Pay Off?</h1>
+        <div class="essay-meta">Ethan TS. Liu | December 24, 2026</div>
+
+        <div class="essay-content">
+
+          <h2 id="the-idea"><strong>The idea</strong></h2>
+
+          <p>In <a href="https://oasys-lab.org/papers/pedagogical-rl.pdf">Pedagogical RL (PRL)</a>, Chakraborty et al. start from a real frustration with on-policy RL: when a task is hard enough that your model fails 4 out of 4 rollouts, GRPO gets zero gradient even though the training set literally hands you the answer \(c\). Simply showing \(c\) to the model and SFTing on its explanations doesn&#8217;t work either&mdash;the teacher cheats, cites the hidden answer, or teleports across hard steps that the student can never reproduce at test time.</p>
+
+          <p>PRL&#8217;s fix has two clean pieces, both built around <em>student token surprisal</em>. First, you let a copy of the model (the self-teacher, seeing \(x\) and \(c\)) think privately in <code>&lt;think&gt;</code> and then write a demonstration \(\tau\) for the student. You train the teacher with RL on a conjunctive, spike-aware reward \(R(x, c, \tau) \cdot G_{\text{jump}}(\tau, x)\), where</p>
+
+          <div class="math-block">\[
+            d_t^{\text{jump}} = \log \pi_S(a_t^{\max} \mid x, \tau_{&lt;t}) - \log \pi_S(\tau_t \mid x, \tau_{&lt;t}),
+            \qquad
+            G_{\text{jump}}(\tau, x) = \exp\!\left[-\frac{\lambda}{\beta}\log\!\left(\frac{1}{T}\sum_{t=1}^T \exp(\beta d_t^{\text{jump}})\right)\right].
+          \]</div>
+
+          <p>Using a smooth maximum instead of an average stops the teacher from hiding one 15-nat logical leap inside 500 trivial tokens. Second, when the student assimilates the teacher&#8217;s successful demonstrations, PRL downweights any remaining high-surprisal tokens with a sigmoid gate (Appendix C.2 of the paper):</p>
+
+          <div class="math-block">\[
+            w_t = \sigma\!\big(\kappa(\log \pi_S(\tau_t \mid x, \tau_{&lt;t}) - b)\big),
+            \qquad
+            \mathcal{L}_{\text{assim}}(\theta_S) = \frac{\sum_{t=1}^T w_t\,\ell_t(\theta_S)}{\sum_{t=1}^T w_t}.
+          \]</div>
+
+          <p>Two things jumped out at me immediately. First, Thinking Machines&#8217; <a href="https://tinker-docs.thinkingmachines.ai/">Tinker API</a> exposes both <code>topk_prompt_logprobs=1</code> (so you get exact \(d_t^{\text{jump}}\) in one cheap prefill pass) and per-token loss <code>weights</code> in <code>forward_backward</code>, meaning you can run the whole PRL loop from a laptop with zero local GPUs for a few dollars. Second, that sigmoid gate \(w_t\) says the exact opposite of <a href="https://arxiv.org/abs/2404.07965">RHO-1</a>&#8217;s mid-training intuition: PRL says <em>suppress</em> high-surprisal outliers, whereas hard-token mining says <em>focus</em> on them.</p>
+
+          <p>So I spent about $48 on Tinker testing both questions: (1) where does PRL actually beat modern on-policy RL baselines per dollar, and (2) does its surprisal gate transfer to continued pretraining?</p>
+
+          <h2 id="aime-and-a-confound"><strong>First try: AIME, and a confound</strong></h2>
+
+          <p>I started with <code>NVIDIA-Nemotron-3.5-Lightning-30B-A3B</code> (a 30B MoE with 3B active parameters, priced at $0.44/M train tokens and $0.495/M sample tokens) on <a href="https://huggingface.co/datasets/AI-MO/aimo-validation-aime">AIME</a> (45 train / 45 held-out test problems, 4 eval samples per problem, 20 RL steps, LoRA rank 16, clipped PPO at <code>lr=2e-5</code>, two independent seeds = 90 held-out problems and 360 eval rollouts per arm). Because vanilla GRPO skips steps when every prompt in a batch is all-0 or all-1, I also added two stronger on-policy baselines: <strong>DAPO dynamic sampling</strong> (keep resampling prompts until mixed-outcome groups fill the batch, so 20/20 steps update) and <strong>REINFORCE++</strong> (global batch score centering across all 32 rollouts).</p>
+
+          <p>At first glance, the result looked like a blowout:</p>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Arm (AIME, 3K student cap)</th>
+                <th>Seed 42 p@1 / p@4</th>
+                <th>Seed 123 p@1 / p@4</th>
+                <th>Mean p@1 / p@4</th>
+                <th>Demo Leak</th>
+                <th>Cost / seed</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Base</td><td>20.0% / 26.7%</td><td>13.3% / 22.2%</td><td>16.7% / 24.4%</td><td>&mdash;</td><td>$0.26</td></tr>
+              <tr><td>GRPO (20 steps)</td><td>21.1% / 31.1%</td><td>13.9% / 22.2%</td><td>17.5% / 26.7%</td><td>&mdash;</td><td>$1.28</td></tr>
+              <tr><td>DAPO (20/20 nonzero steps)</td><td>21.7% / 24.4%</td><td>&mdash;</td><td>21.7% / 24.4%</td><td>&mdash;</td><td>$4.23</td></tr>
+              <tr><td>REINFORCE++ (batch-centered)</td><td>18.3% / 26.7%</td><td>12.8% / 17.8%</td><td>15.6% / 22.2%</td><td>&mdash;</td><td>$1.93</td></tr>
+              <tr><td>Naive privileged SFT</td><td>21.1% / 28.9%</td><td>14.4% / 20.0%</td><td>17.8% / 24.4%</td><td>70.4%</td><td>$0.83</td></tr>
+              <tr><td>PRL (mean gap, uniform SFT)</td><td>33.3% / 51.1%</td><td>&mdash;</td><td>33.3% / 51.1%</td><td>0.0%</td><td>$2.49</td></tr>
+              <tr><td><strong>PRL Full (spike + gate)</strong></td><td><strong>28.3% / 37.8%</strong></td><td><strong>32.2% / 44.4%</strong></td><td><strong>30.3% / 41.1%</strong></td><td><strong>0.0%</strong></td><td><strong>$2.48</strong></td></tr>
+            </tbody>
+          </table>
+
+          <p>PRL nearly doubled AIME accuracy across both seeds for $2.48 a run, dropped teacher leakage from 70.4% to 0.0%, and beat even $4.23 DAPO. Easy tweet, right?</p>
+
+          <p>Not so fast. Before posting anything, I checked the saved rollouts and split accuracy by whether the rollout actually finished before the 3,072-token cap. That ruined the simple story immediately:</p>
+
+          <ul>
+            <li>On Seed 42, <code>base</code> finished 9/45 problems (sample 0) and got <strong>100.0% accuracy when finished</strong>; <code>prl_full</code> finished 13/45 (also 100.0%).</li>
+            <li>On Seed 123, <code>base</code> finished 7/45 (<strong>100.0% when finished</strong>); <code>prl_full</code> finished 17/45 (also 100.0%).</li>
+          </ul>
+
+          <p>Nemotron already knew how to solve a lot of these AIME problems&mdash;it just rambled past 3,072 tokens ~83% of the time. Naive privileged SFT wrote 2,226-token demos, so truncation stayed at 82.5% and accuracy barely moved. PRL&#8217;s teacher separated its scratchpad from its student block and wrote ~550&ndash;600-token demonstrations, so <strong>PRL acted primarily as a $2.50 chain-of-thought compressor</strong>, letting the student finish twice as many problems inside 3,072 tokens. Still useful (GRPO, DAPO, and REINFORCE++ all failed to learn that compression in 20 steps), and it&#8217;s a real effect, just not &#8220;PRL invented AIME math capabilities base didn&#8217;t have.&#8221;</p>
+
+          <h2 id="removing-the-confound"><strong>Removing the confound: ProcessBench</strong></h2>
+
+          <p>To test PRL without a length-cap confound, we need a task where almost every rollout finishes cleanly <em>and</em> the base model is still wrong most of the time when it finishes. Putting Nemotron into its native non-thinking mode (closing <code>&lt;/think&gt;</code> in the prompt) on <a href="https://huggingface.co/datasets/Qwen/ProcessBench">ProcessBench Omni-MATH</a>&mdash;locating the exact 0-based index of the first wrong step in an Olympiad proof, or <code>-1</code> if every step holds&mdash;hits that sweet spot: on 150 held-out proofs (600 eval rollouts per arm, <code>max_tokens=2048</code>), <code>base</code> finishes <strong>91.3%</strong> of rollouts in an average of 377 tokens, and gets <strong>43.8%</strong> right when finished (40.0% overall pass@1, 65.3% pass@4).</p>
+
+          <p>For PRL here, the teacher uses an explicit <code>&lt;teacher_think&gt;</code> block before writing <code>&lt;student_thinking&gt;</code>, and every RL arm runs 25 steps of clipped PPO (<code>lr=2e-5</code>) on 200 disjoint training proofs:</p>
+
+          <svg class="chart" viewBox="0 0 700 288" role="img" aria-label="ProcessBench Omni-MATH pass@1 and pass@4 across all seven arms">
+            <text class="tick" x="350" y="18" text-anchor="middle">ProcessBench Omni-MATH held-out accuracy (n=150, 600 rollouts/arm, non-thinking student)</text>
+            <!-- Legend -->
+            <rect class="b2" x="235" y="29" width="12" height="10" rx="1"/><text class="tick" x="252" y="38">pass@1</text>
+            <rect class="b3" x="320" y="29" width="12" height="10" rx="1"/><text class="tick" x="337" y="38">pass@4</text>
+            <line class="fpline" x1="408" y1="34" x2="432" y2="34"/><text class="tick" x="438" y="38">base pass@1 / pass@4</text>
+            <!-- Grid: y from 30% (232) to 85% (56); scale = 3.2 px/% -->
+            <line class="grid" x1="68" y1="72.0" x2="668" y2="72.0"/><text class="tick" x="62" y="76.0" text-anchor="end">80%</text>
+            <line class="grid" x1="68" y1="104.0" x2="668" y2="104.0"/><text class="tick" x="62" y="108.0" text-anchor="end">70%</text>
+            <line class="grid" x1="68" y1="136.0" x2="668" y2="136.0"/><text class="tick" x="62" y="140.0" text-anchor="end">60%</text>
+            <line class="grid" x1="68" y1="168.0" x2="668" y2="168.0"/><text class="tick" x="62" y="172.0" text-anchor="end">50%</text>
+            <line class="grid" x1="68" y1="200.0" x2="668" y2="200.0"/><text class="tick" x="62" y="204.0" text-anchor="end">40%</text>
+            <line class="grid" x1="68" y1="232.0" x2="668" y2="232.0"/><text class="tick" x="62" y="236.0" text-anchor="end">30%</text>
+            <!-- Base baselines -->
+            <line class="fpline" x1="68" y1="200.0" x2="668" y2="200.0"/>
+            <line class="fpline" x1="68" y1="119.0" x2="668" y2="119.0"/>
+            <!-- Axes -->
+            <line class="ax" x1="68" y1="54" x2="68" y2="232"/><line class="ax" x1="68" y1="232" x2="668" y2="232"/>
+            <!-- 1. Base (x=118) -->
+            <rect class="b1" x="94" y="200.0" width="22" height="32.0"/><text class="vlbl" x="105" y="195.0" text-anchor="middle">40.0</text>
+            <rect class="b1" opacity="0.45" x="120" y="119.0" width="22" height="113.0"/><text class="vlbl" x="131" y="114.0" text-anchor="middle">65.3</text>
+            <text class="tick" x="118" y="250" text-anchor="middle">Base</text><text class="tick" x="118" y="266" text-anchor="middle">$0.14</text>
+            <!-- 2. GRPO (x=202) -->
+            <rect class="b2" x="178" y="171.2" width="22" height="60.8"/><text class="vlbl" x="189" y="166.2" text-anchor="middle">49.0</text>
+            <rect class="b3" x="204" y="82.6" width="22" height="149.4"/><text class="vlbl" x="215" y="77.6" text-anchor="middle">76.7</text>
+            <text class="tick" x="202" y="250" text-anchor="middle">GRPO</text><text class="tick" x="202" y="266" text-anchor="middle">$0.69</text>
+            <!-- 3. DAPO (x=286) -->
+            <rect class="b2" x="262" y="194.6" width="22" height="37.4"/><text class="vlbl" x="273" y="189.6" text-anchor="middle">41.7</text>
+            <rect class="b3" x="288" y="108.2" width="22" height="123.8"/><text class="vlbl" x="299" y="103.2" text-anchor="middle">68.7</text>
+            <text class="tick" x="286" y="250" text-anchor="middle">DAPO</text><text class="tick" x="286" y="266" text-anchor="middle">$1.68</text>
+            <!-- 4. REINF++ (x=370) -->
+            <rect class="b2" x="346" y="193.6" width="22" height="38.4"/><text class="vlbl" x="357" y="188.6" text-anchor="middle">42.0</text>
+            <rect class="b3" x="372" y="101.8" width="22" height="130.2"/><text class="vlbl" x="383" y="96.8" text-anchor="middle">70.7</text>
+            <text class="tick" x="370" y="250" text-anchor="middle">REINF++</text><text class="tick" x="370" y="266" text-anchor="middle">$1.04</text>
+            <!-- 5. Priv SFT (x=454) -->
+            <rect class="b2" x="430" y="177.0" width="22" height="55.0"/><text class="vlbl" x="441" y="172.0" text-anchor="middle">47.2</text>
+            <rect class="b3" x="456" y="108.2" width="22" height="123.8"/><text class="vlbl" x="467" y="103.2" text-anchor="middle">68.7</text>
+            <text class="tick" x="454" y="250" text-anchor="middle">Priv SFT</text><text class="tick" x="454" y="266" text-anchor="middle">$0.74</text>
+            <!-- 6. PRL Mean (x=538) -->
+            <rect class="b2" x="514" y="170.6" width="22" height="61.4"/><text class="vlbl" x="525" y="165.6" text-anchor="middle">49.2</text>
+            <rect class="b3" x="540" y="95.4" width="22" height="136.6"/><text class="vlbl" x="551" y="90.4" text-anchor="middle">72.7</text>
+            <text class="tick" x="538" y="250" text-anchor="middle">PRL Mean</text><text class="tick" x="538" y="266" text-anchor="middle">$2.99</text>
+            <!-- 7. PRL Full (x=622) -->
+            <rect class="b2" x="598" y="165.4" width="22" height="66.6"/><text class="vlbl" x="609" y="160.4" text-anchor="middle">50.8</text>
+            <rect class="b3" x="624" y="93.4" width="22" height="138.6"/><text class="vlbl" x="635" y="88.4" text-anchor="middle">73.3</text>
+            <text class="tick" x="622" y="250" text-anchor="middle">PRL Full</text><text class="tick" x="622" y="266" text-anchor="middle">$3.06</text>
+          </svg>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Arm (ProcessBench Omni-MATH, n=150)</th>
+                <th>pass@1</th>
+                <th>pass@4</th>
+                <th>Finish Rate</th>
+                <th>Acc When Finished</th>
+                <th>Demo Leak</th>
+                <th>Max Spike (nats)</th>
+                <th>Cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Base</td><td>40.0%</td><td>65.3%</td><td>91.3%</td><td>43.8%</td><td>&mdash;</td><td>&mdash;</td><td>$0.14</td></tr>
+              <tr><td><strong>GRPO (25 steps)</strong></td><td>49.0%</td><td><strong>76.7%</strong></td><td>90.0%</td><td>54.3%</td><td>&mdash;</td><td>&mdash;</td><td><strong>$0.69</strong></td></tr>
+              <tr><td>DAPO (25 steps, 8/8 nonzero)</td><td>41.7%</td><td>68.7%</td><td>69.3%</td><td><strong>59.9%</strong></td><td>&mdash;</td><td>&mdash;</td><td>$1.68</td></tr>
+              <tr><td>REINFORCE++ (25 steps)</td><td>42.0%</td><td>70.7%</td><td>78.7%</td><td>53.2%</td><td>&mdash;</td><td>&mdash;</td><td>$1.04</td></tr>
+              <tr><td>Naive privileged SFT</td><td>47.2%</td><td>68.7%</td><td>90.5%</td><td>52.1%</td><td>6.8%</td><td>9.80</td><td>$0.74</td></tr>
+              <tr><td>PRL (mean gap, uniform SFT)</td><td>49.2%</td><td>72.7%</td><td>99.2%</td><td>49.4%</td><td>3.4%</td><td>10.46</td><td>$2.99</td></tr>
+              <tr><td><strong>PRL Full (spike + gate)</strong></td><td><strong>50.8%</strong></td><td>73.3%</td><td>98.7%</td><td>51.5%</td><td>4.0%</td><td><strong>9.33</strong></td><td>$3.06</td></tr>
+            </tbody>
+          </table>
+
+          <p>Look at how different the picture is once truncation is gone and base <code>pass@4</code> is already healthy (65.3%):</p>
+
+          <p>First, <strong>PRL&#8217;s mechanics definitely work as advertised</strong>. During teacher RL, <code>prl_full</code> tripled spike-aware reachability \(G_{\text{jump}}\) from 0.044 to 0.144, lowered worst-token jumps to 9.33 nats, beat <code>naive_priv_sft</code> (47.2%) and <code>prl_mean_gap</code> (49.2%), and lifted base pass@1 by +10.8 points (40.0% &rarr; 50.8%).</p>
+
+          <p>Second, <strong>plain $0.69 GRPO basically matched $3.06 PRL&mdash;and beat it on non-truncated accuracy (54.3% vs 51.5%) and pass@4 (76.7% vs 73.3%) at 4.4&times; lower cost</strong>. Why? Because when base pass@4 is already 65%, on-policy GRPO isn&#8217;t exploration-starved: all 25 of its steps had nonzero within-group variance, so it improved directly on-policy without paying for teacher RL, logprob scoring, and SFT assimilation. Interestingly, DAPO dynamic sampling ($1.68) pushed <em>accuracy when finished</em> to the highest of all seven arms (<strong>59.9%</strong>), but mining the hardest mixed-outcome prompts doubled response length (422 &rarr; 1,097 tokens) and drove truncation to 30.7%, dragging overall pass@1 down to 41.7%. That actually matches the paper&#8217;s motivation (they filtered MATH and APPS to 0/8-pass problems) and gives a concrete rule of thumb: if your on-policy pass@4 is already north of ~50%, skip PRL and run vanilla GRPO.</p>
+
+          <h2 id="surprisal-midtraining"><strong>Does the surprisal gate transfer to mid-training?</strong></h2>
+
+          <p>That leaves the second question. In PRL, suppressing high-surprisal tokens during SFT keeps unreachable teacher leaps from wrecking the student. Meanwhile, in continued pretraining (CPT), RHO-1 argues the opposite: drop easy tokens and focus gradient on high-loss ones. What happens if you put both ideas head-to-head on mid-training data, and sweep how noisy the corpus is?</p>
+
+          <p>I took 1,024 Level 4&ndash;5 problems and worked solutions from <code>MATH-lighteval</code> (~271k active tokens &times; 2 epochs = 542k train tokens per arm, 64 LoRA steps at <code>lr=5e-5</code>, evaluated on 100 clean held-out math solutions and 64 WikiText-2 prose chunks for forgetting drift) on <code>Nemotron-3.5-Lightning-30B-A3B</code>, plus a cross-architecture check on <code>Qwen3.5-4B</code> (512 docs, ~331k train tokens per arm). Every arm saw the exact same document order and had its token weights normalized to \(\text{mean}(w_t) = 1.0\) so effective learning rate was matched:</p>
+
+          <ul>
+            <li><code>uniform</code>: standard CPT (\(w_t = 1\)).</li>
+            <li><code>hard_top</code>: top 50% highest-surprisal tokens (RHO-1 style).</li>
+            <li><code>pedagogical_low</code>: PRL&#8217;s sigmoid gate \(\sigma(\kappa(s_{\text{hi}} - s_t))\) with \(s_{\text{hi}} = 3.5\) nats, \(\kappa = 2\).</li>
+            <li><code>goldilocks_band</code>: double-sigmoid bandpass suppressing both easy (\(&lt; 0.3\) nats) and spike (\(&gt; 3.5\) nats) tokens.</li>
+            <li><code>goldilocks_quantile</code>: middle 50% quantile band (\([p_{25}, p_{75}]\)), matching <code>hard_top</code>&#8217;s 50% active fraction.</li>
+          </ul>
+
+          <p>To test robustness against real web/OCR garbage, I also injected alien-span token corruption into the <em>training</em> corpus at 0%, 5%, 15%, and 30% while keeping held-out evaluation clean:</p>
+
+          <svg class="chart" viewBox="0 0 700 300" role="img" aria-label="Mid-training clean target NLL delta across 0 to 30 percent training noise">
+            <text class="tick" x="350" y="18" text-anchor="middle">Held-out clean MATH NLL &Delta; vs. training corpus noise (Nemotron-30B-A3B, 542k toks/arm, lower = better)</text>
+            <!-- Legend -->
+            <line class="l1" x1="88" y1="34" x2="112" y2="34"/><text class="tick" x="117" y="38">uniform</text>
+            <line class="l3" x1="182" y1="34" x2="206" y2="34"/><text class="tick" x="211" y="38">hard_top (RHO-1)</text>
+            <line class="l2" x1="330" y1="34" x2="354" y2="34"/><text class="tick" x="359" y="38">goldilocks_band (3.5)</text>
+            <circle class="d2" cx="508" cy="34" r="4.5"/><text class="tick" x="517" y="38">pedagogical_low (7.5)</text>
+            <!-- Grid: y from -0.32 (y=248) to -0.18 (y=56); scale = 192 / 0.14 = 1371.43 px/nat -->
+            <line class="grid" x1="78" y1="56.0" x2="640" y2="56.0"/><text class="tick" x="72" y="60.0" text-anchor="end">&minus;0.18</text>
+            <line class="grid" x1="78" y1="83.4" x2="640" y2="83.4"/><text class="tick" x="72" y="87.4" text-anchor="end">&minus;0.20</text>
+            <line class="grid" x1="78" y1="110.9" x2="640" y2="110.9"/><text class="tick" x="72" y="114.9" text-anchor="end">&minus;0.22</text>
+            <line class="grid" x1="78" y1="138.3" x2="640" y2="138.3"/><text class="tick" x="72" y="142.3" text-anchor="end">&minus;0.24</text>
+            <line class="grid" x1="78" y1="165.7" x2="640" y2="165.7"/><text class="tick" x="72" y="169.7" text-anchor="end">&minus;0.26</text>
+            <line class="grid" x1="78" y1="193.1" x2="640" y2="193.1"/><text class="tick" x="72" y="197.1" text-anchor="end">&minus;0.28</text>
+            <line class="grid" x1="78" y1="220.6" x2="640" y2="220.6"/><text class="tick" x="72" y="224.6" text-anchor="end">&minus;0.30</text>
+            <!-- Axes -->
+            <line class="ax" x1="78" y1="52" x2="78" y2="248"/><line class="ax" x1="78" y1="248" x2="640" y2="248"/>
+            <!-- X ticks: 0% -> 110, 5% -> 203.3, 15% -> 390, 30% -> 620 -->
+            <text class="tick" x="110" y="266" text-anchor="middle">0%</text>
+            <text class="tick" x="203" y="266" text-anchor="middle">5%</text>
+            <text class="tick" x="390" y="266" text-anchor="middle">15%</text>
+            <text class="tick" x="620" y="266" text-anchor="middle">30%</text>
+            <text class="lbl" x="359" y="288" text-anchor="middle">Alien-span noise injected into training corpus</text>
+            <text class="lbl" x="18" y="150" text-anchor="middle" transform="rotate(-90 18 150)">Target NLL &Delta; (nats)</text>
+            <!-- uniform: -0.2938 (212.1), -0.2935 (211.7), -0.2894 (206.0), -0.2888 (205.2) -->
+            <polyline class="l1" points="110,212.1 203,211.7 390,206.0 620,205.2"/>
+            <circle class="d1" cx="110" cy="212.1" r="4"/><circle class="d1" cx="203" cy="211.7" r="4"/><circle class="d1" cx="390" cy="206.0" r="4"/><circle class="d1" cx="620" cy="205.2" r="4"/>
+            <text class="vlbl" x="626" y="218">&minus;0.289</text>
+            <!-- hard_top: -0.2907 (207.8), -0.2895 (206.2), -0.2744 (185.5), -0.2599 (165.6) -->
+            <polyline class="l3" points="110,207.8 203,206.2 390,185.5 620,165.6"/>
+            <circle class="d3" cx="110" cy="207.8" r="4"/><circle class="d3" cx="203" cy="206.2" r="4"/><circle class="d3" cx="390" cy="185.5" r="4"/><circle class="d3" cx="620" cy="165.6" r="4"/>
+            <text class="vlbl" x="626" y="169">&minus;0.260</text>
+            <!-- goldilocks_band (3.5): -0.2283 (122.2), -0.2218 (113.3), -0.2216 (113.1), -0.2251 (117.9) -->
+            <polyline class="l2" points="110,122.2 203,113.3 390,113.1 620,117.9"/>
+            <circle class="d2" cx="110" cy="122.2" r="4"/><circle class="d2" cx="203" cy="113.3" r="4"/><circle class="d2" cx="390" cy="113.1" r="4"/><circle class="d2" cx="620" cy="117.9" r="4"/>
+            <text class="vlbl" x="626" y="121">&minus;0.225</text>
+            <!-- pedagogical_low (3.5): -0.2023 (86.6), -0.1991 (82.2), -0.2004 (84.0), -0.2025 (86.9) -->
+            <polyline class="l2" stroke-dasharray="2 3" points="110,86.6 203,82.2 390,84.0 620,86.9"/>
+            <text class="tick" x="530" y="76">pedagogical_low (3.5): &minus;0.203</text>
+            <!-- pedagogical_low (7.5) at 30%: -0.2890 (205.5) -->
+            <circle class="d2" cx="620" cy="205.5" r="6" stroke="var(--text)" stroke-width="1.2"/>
+            <text class="vlbl" x="610" y="196" text-anchor="end">hi=7.5: &minus;0.289 (5.8&times; less drift)</text>
+          </svg>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Arm (Nemotron-30B-A3B, 542k toks/arm)</th>
+                <th>0% Target &Delta;</th>
+                <th>15% Target &Delta;</th>
+                <th>30% Target &Delta;</th>
+                <th>30% Goldilocks (0.3&ndash;3.5)</th>
+                <th>30% Anchor Drift</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>uniform</code></td><td><strong>&minus;0.2938</strong></td><td><strong>&minus;0.2894</strong></td><td>&minus;0.2888</td><td>&minus;0.2775</td><td>+0.0110</td></tr>
+              <tr><td><code>hard_top</code> (RHO-1)</td><td>&minus;0.2907</td><td>&minus;0.2744</td><td>&minus;0.2599</td><td>&minus;0.2483</td><td>+0.0156</td></tr>
+              <tr><td><code>pedagogical_low</code> (3.5 nats)</td><td>&minus;0.2023</td><td>&minus;0.2004</td><td>&minus;0.2025</td><td>&minus;0.3052</td><td>+0.0528</td></tr>
+              <tr><td><code>goldilocks_band</code> (0.3&ndash;3.5)</td><td>&minus;0.2283</td><td>&minus;0.2216</td><td>&minus;0.2251</td><td><strong>&minus;0.3232</strong></td><td>+0.0278</td></tr>
+              <tr><td><code>goldilocks_quantile</code> ([p25, p75])</td><td>+0.6320</td><td>&minus;0.0094</td><td>&minus;0.1544</td><td>&minus;0.3114</td><td>+0.0517</td></tr>
+              <tr><td><code>pedagogical_low</code> (7.5 nats)</td><td>&mdash;</td><td>&mdash;</td><td><strong>&minus;0.2890</strong></td><td>&mdash;</td><td>+0.0019</td></tr>
+              <tr><td><code>goldilocks_band</code> (0.3&ndash;7.5)</td><td>&mdash;</td><td>&mdash;</td><td>&minus;0.2876</td><td>&mdash;</td><td><strong>&minus;0.0015</strong></td></tr>
+            </tbody>
+          </table>
+
+          <p>Three things showed up cleanly&mdash;and replicated verbatim on <code>Qwen3.5-4B</code> (4B dense, 0% vs 20% noise):</p>
+
+          <p><strong>1. Hard-token mining (<code>hard_top</code>) breaks under noise.</strong> On clean math, <code>hard_top</code> matched <code>uniform</code> (&minus;0.2907 vs &minus;0.2938) and even nudged greedy accuracy from 67.5% to 75.0%. Add 30% alien-span noise, and <code>hard_top</code> drops by +0.0308 nats (&minus;0.2599 vs &minus;0.2888; on Qwen3.5-4B at 20% noise, &minus;0.2069 vs &minus;0.2335). That makes complete sense: top-50% mining doubles the weight on unlearnable garbage tokens.</p>
+
+          <p><strong>2. Naive quantile clipping (<code>[p25, p75]</code>) is a trap&mdash;and adding garbage fixes it.</strong> On clean math, <code>goldilocks_quantile</code> blew up to <strong>+0.6320 nats</strong> on Nemotron and <strong>+0.6544 nats</strong> on Qwen3.5-4B (+0.457 / +0.204 anchor drift). Why? Because on a strong pretrained model, more than half of all math tokens have surprisal below 0.03 nats, which traps <code>p75</code> at 0.70 nats! Clipping to <code>[p25, p75]</code> threw away the entire 0.70&ndash;3.5 nat learning band and over-sharpened trivial tokens. Injecting 30% random garbage shifted <code>p75</code> rightward from 0.70 to 3.87 nats&mdash;paradoxically improving clean held-out NLL by <strong>&minus;0.7864 nats</strong> (+0.6320 &rarr; &minus;0.1544).</p>
+
+          <p><strong>3. Why 3.5 nats lost, and what 7.5 nats fixes.</strong> Both <code>pedagogical_low</code> and <code>goldilocks_band</code> at 3.5 nats were completely immune to 30% noise (&minus;0.2023 &rarr; &minus;0.2025; &minus;0.2283 &rarr; &minus;0.2251) and won the 0.3&ndash;3.5 nat middle bucket across all six conditions (&minus;0.3232 vs &minus;0.2775 uniform). So why did they trail <code>uniform</code> overall? Because on clean math, the 3.5&ndash;7.0 nat tail isn&#8217;t noise&mdash;it&#8217;s learnable LaTeX and algebraic transitions where <code>uniform</code> gained &minus;2.60 nats.</p>
+
+          <p>To verify that, I reran both gates on the exact same 30%-noise corpus with the upper cutoff raised to <strong>7.5 nats</strong> (suppressing only the top ~5% extreme outliers). On Nemotron, <code>pedagogical_low</code> jumped from &minus;0.2025 to <strong>&minus;0.2890</strong> (edging <code>uniform</code>&#8217;s &minus;0.2888) while cutting WikiText-2 forgetting drift <strong>5.8&times;</strong> (+0.0019 vs +0.0110), and <code>goldilocks_band</code> (0.3&ndash;7.5) hit &minus;0.2876 with <strong>&minus;0.0015</strong> anchor drift (zero forgetting). The same threshold shift replicated on <code>Qwen3.5-4B</code> at 20% noise: raising the cutoff from 3.5 to 7.5 nats lifted <code>pedagogical_low</code> from &minus;0.1207 to <strong>&minus;0.2339</strong> (again edging <code>uniform</code>&#8217;s &minus;0.2335) and flipped WikiText-2 drift from +0.0530 to &minus;0.0472 (<code>goldilocks_band</code> 0.3&ndash;7.5: &minus;0.2298, anchor &minus;0.0564).</p>
+
+          <h2 id="what-wed-actually-use"><strong>What we&#8217;d actually use</strong></h2>
+
+          <p>Both halves of the experiment point to the same conclusion: token-surprisal tricks are sharp scalpels, not universal defaults.</p>
+
+          <ul>
+            <li><strong>On RL tasks where on-policy pass@4 is already healthy (&ge; 50%), just run GRPO.</strong> On ProcessBench Omni-MATH (65% base pass@4), vanilla $0.69 GRPO matched or beat $3.06 PRL on pass@4 and non-truncated accuracy.</li>
+            <li><strong>Save PRL for genuinely exploration-starved regimes&mdash;or thinking-budget compression.</strong> When base pass@4 is low or truncated (like 3K-budget AIME), PRL&#8217;s teacher separation drops leakage from 70% to 0% and doubles solved problems where GRPO, DAPO, and REINFORCE++ all stall.</li>
+            <li><strong>In mid-training, never clip at a low fixed surprisal (3.5 nats) or a symmetric quantile.</strong> Uniform CPT is surprisingly resilient up to 30% noise. If your corpus is genuinely dirty, suppress only extreme outliers (&gt; 7.5 nats) rather than cutting into the 3.5&ndash;7.0 nat tail&mdash;and avoid raw high-surprisal mining (RHO-1 without a clean reference model).</li>
+          </ul>
+
+          <p>Two honest caveats on scope: the RL runs are 20&ndash;25 steps and the CPT runs are 542k tokens of LoRA (rank 16), not 10B-token full-weight runs. Every experiment ran from a laptop over Tinker&#8217;s API for $48.27 total ($38.54 RL across two AIME seeds and ProcessBench, $9.68 across eight CPT sweeps, $0.04 early probes) with zero local GPUs.</p>
+
+          <h2 id="references"><strong>References</strong></h2>
+          <ul>
+            <li>Chakraborty, Ziems, Huang, Jiang, Bedi and Khattab, <a href="https://oasys-lab.org/papers/pedagogical-rl.pdf">Pedagogical RL: Teaching Models to Teach Themselves with Privileged Information</a> (2026)</li>
+            <li>Lin et al., <a href="https://arxiv.org/abs/2404.07965">Rho-1: Not All Tokens Are What You Need</a> (2024)</li>
+            <li>Zheng et al., <a href="https://arxiv.org/abs/2412.06559">ProcessBench: Identifying Process Errors in Mathematical Reasoning</a> (2024)</li>
+            <li>Yu et al., <a href="https://arxiv.org/abs/2503.14476">DAPO: An Open-Source LLM Reinforcement Learning System at Scale</a> (2025)</li>
+            <li>Thinking Machines Lab, <a href="https://tinker-docs.thinkingmachines.ai/">Tinker API Documentation</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page-cloud" aria-hidden="true">
+    <img src="photos/clouds-portrait.webp" width="1173" height="1341" alt="" loading="lazy" decoding="async" />
+  </div>
+</body>
+</html>
