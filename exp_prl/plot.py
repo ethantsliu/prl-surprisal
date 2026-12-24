@@ -25,11 +25,11 @@ ARM_ORDER = [
 ARM_LABELS = {
     "base": "Base",
     "grpo": "GRPO",
-    "grpo_dapo": "GRPO\n(DAPO)",
-    "reinforce_pp": "REINFORCE++\n(Batch Ctr)",
-    "naive_priv_sft": "Naive Priv.\nSFT",
-    "prl_mean_gap": "PRL\n(Mean Gap)",
-    "prl_full": "PRL Full\n(Spike+Gate)",
+    "grpo_dapo": "DAPO",
+    "reinforce_pp": "REINF++",
+    "naive_priv_sft": "Naive\nPriv SFT",
+    "prl_mean_gap": "PRL\n(Mean)",
+    "prl_full": "PRL\n(Full)",
 }
 ARM_COLORS = {
     "base": "#6c757d",
