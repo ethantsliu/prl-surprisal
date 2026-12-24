@@ -1,0 +1,29 @@
+[project]
+name = "tinker-surprisal-lab"
+version = "0.1.0"
+description = "Add your description here"
+authors = [
+    { name = "Ethan Liu", email = "ethantsliu@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "datasets>=5.2.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pytest>=9.2.0",
+    "tinker>=0.43.0",
+    "tml-renderers>=0.5.2",
+    "torch>=2.16.0",
+    "transformers>=5.27.1",
+]
+
+[project.scripts]
+tinker-surprisal-lab = "tinker_surprisal_lab:main"
+
+[build-system]
+requires = ["uv_build>=0.12.10,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests", "exp_prl", "exp_goldilocks"]
