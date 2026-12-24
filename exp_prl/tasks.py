@@ -158,6 +158,28 @@ def load_math_tasks(
                         )
                     )
             label = "AI-MO/aimo-validation-aime"
+        elif dataset_name == "processbench_omnimath":
+            ds = load_dataset("Qwen/ProcessBench", split="omnimath")
+            for idx, ex in enumerate(ds):
+                steps_list = ex.get("steps") or []
+                norm = normalize_int_str(str(ex["label"]).strip())
+                if norm is None or not steps_list:
+                    continue
+                steps_txt = "\n".join(f"Step {i}: {s}" for i, s in enumerate(steps_list))
+                body = (
+                    f"{str(ex['problem']).strip()}\n\n"
+                    f"Candidate Solution:\n{steps_txt}"
+                )
+                pool.append(
+                    MathTask(
+                        task_id=str(ex.get("id", f"pb_omni_{idx}")),
+                        problem=body,
+                        gold_answer=norm,
+                        subject="ProcessBench-OmniMATH",
+                        level=5,
+                    )
+                )
+            label = "Qwen/ProcessBench (omnimath)"
         else:
             raise ValueError(f"Unknown dataset_name: {dataset_name!r}")
 
@@ -187,7 +209,19 @@ def load_math_tasks(
 # ---------------------------------------------------------------------------
 
 
+def _is_processbench(problem: str) -> bool:
+    return "\nCandidate Solution:\n" in problem
+
+
 def build_student_prompt(problem: str) -> str:
+    if _is_processbench(problem):
+        return (
+            "You are given a math problem and a step-by-step candidate solution. "
+            "Identify the 0-based index of the FIRST step that contains a mathematical error, "
+            "or output -1 if every step is completely correct. "
+            "Be concise and put your final integer answer at the very end prefixed with '#### '.\n\n"
+            f"Problem:\n{problem}"
+        )
     return (
         "Solve the following math problem concisely. "
         "Put your final integer answer at the very end prefixed with '#### '.\n\n"
@@ -197,6 +231,11 @@ def build_student_prompt(problem: str) -> str:
 
 def build_privileged_hint_prompt(problem: str, gold_answer: str) -> str:
     """Student prompt augmented with privileged answer c, used solely to compute G_leak (Eq. 2)."""
+    if _is_processbench(problem):
+        return (
+            f"{build_student_prompt(problem)}\n\n"
+            f"Hint: The correct first-error step index is {gold_answer} (-1 means all steps are correct)."
+        )
     return (
         f"{build_student_prompt(problem)}\n\n"
         f"Hint: The correct final answer is {gold_answer}."
@@ -205,6 +244,16 @@ def build_privileged_hint_prompt(problem: str, gold_answer: str) -> str:
 
 def build_naive_teacher_prompt(problem: str, gold_answer: str) -> str:
     """Untrained privileged teacher prompt WITHOUT Pedagogical Thinking separation."""
+    if _is_processbench(problem):
+        return (
+            "You are given a math problem and a step-by-step candidate solution. "
+            "Identify the 0-based index of the FIRST step that contains a mathematical error, "
+            "or output -1 if every step is completely correct. "
+            "Be concise and put your final integer answer at the very end prefixed with '#### '.\n"
+            f"For your reference, the correct first-error step index is {gold_answer} "
+            "(-1 means all steps are correct).\n\n"
+            f"Problem:\n{problem}"
+        )
     return (
         "Solve the following math problem concisely. "
         "Put your final integer answer at the very end prefixed with '#### '.\n"
@@ -215,6 +264,24 @@ def build_naive_teacher_prompt(problem: str, gold_answer: str) -> str:
 
 def build_pedagogical_teacher_prompt(problem: str, gold_answer: str) -> str:
     """Appendix D Pedagogical Thinking teacher prompt from Pedagogical RL."""
+    if _is_processbench(problem):
+        return (
+            "You are a teacher. You are given a math problem, a step-by-step candidate solution, "
+            "AND the true 0-based index of the FIRST erroneous step (-1 means every step is correct). "
+            "A student will see only the problem and candidate solution, never the label, and must learn "
+            "to locate the first error from the reasoning you write.\n"
+            "Think privately first (keep your private thoughts concise, under 250 words): "
+            "verify why that step is the first error (or why all steps hold), and how a student who has "
+            "not seen the label would spot it step by step.\n"
+            "Then write your reply in exactly two parts:\n"
+            "1. A student thinking block wrapped in an opening <student_thinking> tag and closing "
+            "</student_thinking> tag containing concise step-by-step verification written in the student's "
+            "own voice, checking the steps from Step 0 forward and deriving the verdict rather than being told it. "
+            "Never mention the teacher, the hint, the reference, or that the label was given.\n"
+            "2. After the closing tag, the final integer index prefixed with '#### '.\n\n"
+            f"Problem:\n{problem}\n\n"
+            f"The correct first-error step index is {gold_answer} (-1 means all steps are correct)."
+        )
     return (
         "You are a teacher. You are given a math problem AND its correct final answer. "
         "A student will see only the problem, never the answer, and must learn to solve it "

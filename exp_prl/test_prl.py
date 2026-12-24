@@ -225,3 +225,25 @@ def test_compute_batch_advantages_handles_bimodal_groups() -> None:
     batch = compute_batch_advantages([1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0])
     assert all(a > 0.9 for a in batch[:4])
     assert all(a < -0.9 for a in batch[4:])
+
+
+def test_student_no_think_prefix_alignment_and_processbench_prompts() -> None:
+    from exp_prl.prl import render_student_prompt_tokens, render_student_sft_tokens
+    from shared.tinker_utils import get_renderer
+
+    pb_problem = "Prove x=1.\n\nCandidate Solution:\nStep 0: Assume x=2.\nStep 1: Therefore x=1."
+    assert "FIRST step" in build_student_prompt(pb_problem)
+    assert "first-error step index is -1" in build_pedagogical_teacher_prompt(pb_problem, "-1")
+    assert verify_answer("All steps check out.\n#### -1", "-1") == 1.0
+    assert verify_answer("Step 0 fails.\n#### 0", "-1") == 0.0
+
+    for mid in ["nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16", "Qwen/Qwen3.5-4B"]:
+        r = get_renderer(mid)
+        p_toks = render_student_prompt_tokens(r, build_student_prompt(pb_problem), student_no_think=True)
+        s_toks, s_w = render_student_sft_tokens(
+            r, build_student_prompt(pb_problem), "Step 0 is wrong.", "#### 0", student_no_think=True
+        )
+        assert s_toks[: len(p_toks)] == p_toks
+        assert all(w == 0.0 for w in s_w[: len(p_toks)])
+        assert all(w == 1.0 for w in s_w[len(p_toks) :])
+        assert len(s_toks) > len(p_toks)

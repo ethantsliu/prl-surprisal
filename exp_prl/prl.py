@@ -38,6 +38,7 @@ from shared.tinker_utils import (
     encode_text,
     render_chat_prompt,
     render_sft_example,
+    stop_tokens,
 )
 from exp_prl.tasks import (
     MathTask,
@@ -194,6 +195,50 @@ def _estimate_pass_at_k(n: int, c: int, k: int) -> float:
     return 1.0 - math.comb(n - c, k) / math.comb(n, k)
 
 
+def _no_think_suffix(renderer: Any) -> List[int]:
+    """Return token suffix closing the implicit <think> block for hybrid models."""
+    tok = renderer.tokenizer
+    if hasattr(tok, "encode_special"):
+        try:
+            close_id = tok.encode_special("</think>")
+            return [int(close_id)] + encode_text(renderer, "\n\n")
+        except Exception:
+            pass
+    return []
+
+
+def render_student_prompt_tokens(
+    renderer: Any, user_content: str, *, student_no_think: bool = False
+) -> List[int]:
+    toks = render_chat_prompt(renderer, [{"role": "user", "content": user_content}])
+    if student_no_think:
+        toks = toks + _no_think_suffix(renderer)
+    return toks
+
+
+def render_student_sft_tokens(
+    renderer: Any,
+    user_content: str,
+    st_think: str,
+    ans_text: str,
+    *,
+    student_no_think: bool = False,
+) -> Tuple[List[int], List[float]]:
+    if student_no_think:
+        prompt_toks = render_student_prompt_tokens(renderer, user_content, student_no_think=True)
+        body = f"{st_think.strip()}\n\n{ans_text.strip()}" if st_think.strip() else ans_text.strip()
+        comp_toks = encode_text(renderer, body)
+        stops = stop_tokens(renderer)
+        if stops:
+            comp_toks = comp_toks + [int(stops[0])]
+        return prompt_toks + comp_toks, [0.0] * len(prompt_toks) + [1.0] * len(comp_toks)
+    s_msgs = [
+        {"role": "user", "content": user_content},
+        {"role": "assistant", "reasoning_content": st_think, "content": ans_text},
+    ]
+    return render_sft_example(renderer, s_msgs)
+
+
 def score_demos_under_student(
     sess: BudgetedTinkerSession,
     student_sampler: Any,
@@ -203,6 +248,7 @@ def score_demos_under_student(
     lam: float = 1.0,
     d_jump_clip: float = 10.0,
     compute_g_leak_flag: bool = True,
+    student_no_think: bool = False,
     note_prefix: str = "score_demo",
 ) -> List[ScoredDemo]:
     """Score candidate (task, private_thinking, student_thinking, answer_text) demos under student.
@@ -220,11 +266,13 @@ def score_demos_under_student(
     ans_tok_lens: List[int] = []
 
     for task, _priv, st_think, ans_text in candidates:
-        s_msgs = [
-            {"role": "user", "content": build_student_prompt(task.problem)},
-            {"role": "assistant", "reasoning_content": st_think, "content": ans_text},
-        ]
-        toks_nc, w_nc = render_sft_example(sess.renderer, s_msgs)
+        toks_nc, w_nc = render_student_sft_tokens(
+            sess.renderer,
+            build_student_prompt(task.problem),
+            st_think,
+            ans_text,
+            student_no_think=student_no_think,
+        )
         start_nc = next((i for i, w in enumerate(w_nc) if w > 0.0), len(toks_nc))
         seqs_no_c.append(toks_nc)
         weights_no_c.append(w_nc)
@@ -232,14 +280,13 @@ def score_demos_under_student(
         ans_tok_lens.append(len(encode_text(sess.renderer, ans_text)) + 3)
 
         if compute_g_leak_flag:
-            c_msgs = [
-                {
-                    "role": "user",
-                    "content": build_privileged_hint_prompt(task.problem, task.gold_answer),
-                },
-                {"role": "assistant", "reasoning_content": st_think, "content": ans_text},
-            ]
-            toks_wc, w_wc = render_sft_example(sess.renderer, c_msgs)
+            toks_wc, w_wc = render_student_sft_tokens(
+                sess.renderer,
+                build_privileged_hint_prompt(task.problem, task.gold_answer),
+                st_think,
+                ans_text,
+                student_no_think=student_no_think,
+            )
             start_wc = next((i for i, w in enumerate(w_wc) if w > 0.0), len(toks_wc))
             seqs_with_c.append(toks_wc)
             starts_with_c.append(start_wc)
@@ -328,11 +375,14 @@ def evaluate_student(
     num_samples: int = 4,
     max_tokens: int = 640,
     temperature: float = 0.7,
+    student_no_think: bool = False,
     arm_name: str = "eval",
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-    """Evaluate a student sampler on held-out tasks (pass@1, pass@k, length, leak rate)."""
+    """Evaluate a student sampler on held-out tasks (pass@1, pass@k, finish_rate, acc_when_finished, leak)."""
     prompts = [
-        render_chat_prompt(sess.renderer, [{"role": "user", "content": build_student_prompt(t.problem)}])
+        render_student_prompt_tokens(
+            sess.renderer, build_student_prompt(t.problem), student_no_think=student_no_think
+        )
         for t in eval_tasks
     ]
     rollout_groups = _with_backoff(
@@ -351,6 +401,7 @@ def evaluate_student(
     all_lens: List[int] = []
     all_leaks: List[int] = []
     all_truncs: List[int] = []
+    fin_correct: List[int] = []
     sample_records: List[Dict[str, Any]] = []
 
     for task, group in zip(eval_tasks, rollout_groups):
@@ -360,9 +411,12 @@ def evaluate_student(
             correct_count += int(ok)
             thinking, visible = split_thinking_and_content(r.text)
             leak_hits = detect_leakage_matches(f"{thinking}\n{visible}")
+            is_trunc = len(r.tokens) >= max_tokens
             all_lens.append(len(r.tokens))
             all_leaks.append(int(bool(leak_hits)))
-            all_truncs.append(int(len(r.tokens) >= max_tokens))
+            all_truncs.append(int(is_trunc))
+            if not is_trunc:
+                fin_correct.append(int(ok))
             if s_idx == 0:
                 sample_records.append(
                     {
@@ -370,6 +424,7 @@ def evaluate_student(
                         "gold_answer": task.gold_answer,
                         "correct": ok,
                         "tokens": len(r.tokens),
+                        "truncated": is_trunc,
                         "leak_detected": bool(leak_hits),
                         "leak_patterns": leak_hits,
                         "thinking_preview": thinking[:400],
@@ -379,13 +434,16 @@ def evaluate_student(
         pass1_vals.append(_estimate_pass_at_k(len(group), correct_count, 1))
         passk_vals.append(_estimate_pass_at_k(len(group), correct_count, min(4, len(group))))
 
+    trunc_rate = float(np.mean(all_truncs)) if all_truncs else 0.0
     metrics = {
         "n_eval": len(eval_tasks),
         "eval_samples_per_problem": num_samples,
         "pass_at_1": float(np.mean(pass1_vals)),
         "pass_at_4": float(np.mean(passk_vals)),
+        "finish_rate": 1.0 - trunc_rate,
+        "acc_when_finished": float(np.mean(fin_correct)) if fin_correct else 0.0,
         "mean_tokens": float(np.mean(all_lens)) if all_lens else 0.0,
-        "truncation_rate": float(np.mean(all_truncs)) if all_truncs else 0.0,
+        "truncation_rate": trunc_rate,
         "eval_leak_rate": float(np.mean(all_leaks)) if all_leaks else 0.0,
     }
     return metrics, sample_records
@@ -550,8 +608,10 @@ def run_arm_grpo(
         )
         batch_tasks = [train_tasks[int(i)] for i in batch_indices]
         prompts = [
-            render_chat_prompt(
-                sess.renderer, [{"role": "user", "content": build_student_prompt(t.problem)}]
+            render_student_prompt_tokens(
+                sess.renderer,
+                build_student_prompt(t.problem),
+                student_no_think=args.student_no_think,
             )
             for t in batch_tasks
         ]
@@ -629,6 +689,7 @@ def run_arm_grpo(
         num_samples=args.eval_samples,
         max_tokens=args.student_max_tokens,
         temperature=args.eval_temperature,
+        student_no_think=args.student_no_think,
         arm_name="grpo",
     )
     (out_dir / "eval_samples_grpo.jsonl").write_text(
@@ -754,6 +815,7 @@ def run_arm_grpo_dapo(
         num_samples=args.eval_samples,
         max_tokens=args.student_max_tokens,
         temperature=args.eval_temperature,
+        student_no_think=args.student_no_think,
         arm_name="grpo_dapo",
     )
     (out_dir / "eval_samples_grpo_dapo.jsonl").write_text(
@@ -790,8 +852,10 @@ def run_arm_reinforce_pp(
         )
         batch_tasks = [train_tasks[int(i)] for i in batch_indices]
         prompts = [
-            render_chat_prompt(
-                sess.renderer, [{"role": "user", "content": build_student_prompt(t.problem)}]
+            render_student_prompt_tokens(
+                sess.renderer,
+                build_student_prompt(t.problem),
+                student_no_think=args.student_no_think,
             )
             for t in batch_tasks
         ]
@@ -868,6 +932,7 @@ def run_arm_reinforce_pp(
         num_samples=args.eval_samples,
         max_tokens=args.student_max_tokens,
         temperature=args.eval_temperature,
+        student_no_think=args.student_no_think,
         arm_name="reinforce_pp",
     )
     (out_dir / "eval_samples_reinforce_pp.jsonl").write_text(
@@ -893,9 +958,10 @@ def run_arm_naive_priv_sft(
     """Untrained privileged teacher -> filter R_acc == 1 -> standard uniform SFT on student."""
     t0 = time.time()
     prompts = [
-        render_chat_prompt(
+        render_student_prompt_tokens(
             sess.renderer,
-            [{"role": "user", "content": build_naive_teacher_prompt(t.problem, t.gold_answer)}],
+            build_naive_teacher_prompt(t.problem, t.gold_answer),
+            student_no_think=args.student_no_think,
         )
         for t in train_tasks
     ]
@@ -932,6 +998,7 @@ def run_arm_naive_priv_sft(
         lam=args.lam,
         d_jump_clip=args.d_jump_clip,
         compute_g_leak_flag=True,
+        student_no_think=args.student_no_think,
         note_prefix="naive_priv:score",
     )
     demo_summary = _summarize_demos(demos)
@@ -958,6 +1025,7 @@ def run_arm_naive_priv_sft(
         num_samples=args.eval_samples,
         max_tokens=args.student_max_tokens,
         temperature=args.eval_temperature,
+        student_no_think=args.student_no_think,
         arm_name="naive_priv_sft",
     )
     (out_dir / "eval_samples_naive_priv_sft.jsonl").write_text(
@@ -1079,6 +1147,7 @@ def run_arm_prl(
             lam=args.lam,
             d_jump_clip=args.d_jump_clip,
             compute_g_leak_flag=True,
+            student_no_think=args.student_no_think,
             note_prefix=f"{arm_name}:score_s{step}",
         )
         score_map: Dict[Tuple[int, int], ScoredDemo] = {
@@ -1212,6 +1281,7 @@ def run_arm_prl(
         lam=args.lam,
         d_jump_clip=args.d_jump_clip,
         compute_g_leak_flag=True,
+        student_no_think=args.student_no_think,
         note_prefix=f"{arm_name}:final_score",
     )
     demo_summary = _summarize_demos(demos)
@@ -1245,6 +1315,7 @@ def run_arm_prl(
         num_samples=args.eval_samples,
         max_tokens=args.student_max_tokens,
         temperature=args.eval_temperature,
+        student_no_think=args.student_no_think,
         arm_name=arm_name,
     )
     (out_dir / f"eval_samples_{arm_name}.jsonl").write_text(
@@ -1301,7 +1372,16 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         choices=list(ALL_ARMS),
         help="Arms to execute",
     )
-    p.add_argument("--dataset", default="math500_l5", choices=["math500_l5", "math500_l45", "aime", "procedural_hard"])
+    p.add_argument(
+        "--dataset",
+        default="math500_l5",
+        choices=["math500_l5", "math500_l45", "aime", "processbench_omnimath", "procedural_hard"],
+    )
+    p.add_argument(
+        "--student-no-think",
+        action="store_true",
+        help="Run student (and naive teacher) in non-thinking mode while keeping PRL teacher private <think>.",
+    )
     p.add_argument("--n-train", type=int, default=20)
     p.add_argument("--n-eval", type=int, default=20)
     p.add_argument("--teacher-steps", type=int, default=6)
@@ -1397,6 +1477,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                     num_samples=args.eval_samples,
                     max_tokens=args.student_max_tokens,
                     temperature=args.eval_temperature,
+                    student_no_think=args.student_no_think,
                     arm_name="base",
                 )
                 (out_dir / "eval_samples_base.jsonl").write_text(
@@ -1410,6 +1491,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                 print(
                     f"[base] pass@1={eval_metrics['pass_at_1']:.3f} "
                     f"pass@4={eval_metrics['pass_at_4']:.3f} "
+                    f"fin={eval_metrics['finish_rate']:.1%} "
+                    f"acc_fin={eval_metrics['acc_when_finished']:.3f} "
                     f"len={eval_metrics['mean_tokens']:.0f} "
                     f"leak={eval_metrics['eval_leak_rate']:.1%}",
                     flush=True,
