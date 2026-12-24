@@ -181,6 +181,47 @@ def test_sft_assistant_token_alignment_for_g_leak(renderer_cls) -> None:
 
 def test_teacher_prompt_contains_appendix_d_instructions() -> None:
     p = build_pedagogical_teacher_prompt("What is 2+2?", "4")
-    assert "<student_thinking>...</student_thinking>" in p
+    assert "<student_thinking>" in p
+    assert "</student_thinking>" in p
+    assert "<student_thinking>...</student_thinking>" not in p
     assert "#### " in p
     assert "The correct final answer is 4." in p
+
+
+def test_parse_pedagogical_rejects_unclosed_implicit_think_and_placeholder() -> None:
+    # Truncated inside implicit <think> while quoting placeholder tags from instructions
+    truncated = (
+        "Here's a thinking process:\n"
+        "I must produce <student_thinking>...</student_thinking> and #### 42.\n"
+        "Let me work through the polynomial roots..."
+    )
+    parsed = parse_pedagogical_output(truncated, implicit_think=True)
+    assert not parsed.has_student_thinking
+    assert parsed.visible_content == ""
+    assert parsed.extracted_answer is None
+
+    # Closed </think> with placeholder first, real block second -> picks the real block
+    closed = (
+        "Private derivation using hint 42.</think>\n"
+        "Note: <student_thinking>...</student_thinking>\n"
+        "<student_thinking>First factor the expression into two terms and evaluate modulo 7 to get 42.</student_thinking>\n"
+        "#### 42"
+    )
+    parsed2 = parse_pedagogical_output(closed, implicit_think=True)
+    assert parsed2.has_student_thinking
+    assert "factor the expression" in parsed2.student_thinking
+    assert parsed2.extracted_answer == "42"
+
+
+def test_compute_batch_advantages_handles_bimodal_groups() -> None:
+    from exp_prl.prl import compute_batch_advantages
+
+    # Prompt 1: 4/4 correct, Prompt 2: 0/4 correct -> per-prompt GRPO gives all 0s!
+    g1 = compute_group_advantages([1.0, 1.0, 1.0, 1.0])
+    g2 = compute_group_advantages([0.0, 0.0, 0.0, 0.0])
+    assert all(a == 0.0 for a in g1 + g2)
+
+    # Batch-level centering (REINFORCE++) gives nonzero +1 / -1 signal
+    batch = compute_batch_advantages([1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+    assert all(a > 0.9 for a in batch[:4])
+    assert all(a < -0.9 for a in batch[4:])

@@ -13,10 +13,20 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-ARM_ORDER = ["base", "grpo", "naive_priv_sft", "prl_mean_gap", "prl_full"]
+ARM_ORDER = [
+    "base",
+    "grpo",
+    "grpo_dapo",
+    "reinforce_pp",
+    "naive_priv_sft",
+    "prl_mean_gap",
+    "prl_full",
+]
 ARM_LABELS = {
     "base": "Base",
     "grpo": "GRPO",
+    "grpo_dapo": "GRPO\n(DAPO)",
+    "reinforce_pp": "REINFORCE++\n(Batch Ctr)",
     "naive_priv_sft": "Naive Priv.\nSFT",
     "prl_mean_gap": "PRL\n(Mean Gap)",
     "prl_full": "PRL Full\n(Spike+Gate)",
@@ -24,6 +34,8 @@ ARM_LABELS = {
 ARM_COLORS = {
     "base": "#6c757d",
     "grpo": "#4c78a8",
+    "grpo_dapo": "#3b528b",
+    "reinforce_pp": "#7b68ee",
     "naive_priv_sft": "#e45756",
     "prl_mean_gap": "#f58518",
     "prl_full": "#2a9d8f",

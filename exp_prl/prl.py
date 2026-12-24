@@ -49,6 +49,7 @@ from exp_prl.tasks import (
     detect_leakage_matches,
     extract_answer,
     load_math_tasks,
+    model_uses_implicit_think,
     parse_pedagogical_output,
     split_thinking_and_content,
     verify_answer,
@@ -57,7 +58,15 @@ from exp_prl.tasks import (
 T = TypeVar("T")
 
 DEFAULT_MODEL = "thinkingmachines/Inkling-2-Mini:peft:65536:free"
-ALL_ARMS = ("base", "grpo", "naive_priv_sft", "prl_mean_gap", "prl_full")
+ALL_ARMS = (
+    "base",
+    "grpo",
+    "grpo_dapo",
+    "reinforce_pp",
+    "naive_priv_sft",
+    "prl_mean_gap",
+    "prl_full",
+)
 
 
 @dataclass
@@ -139,6 +148,22 @@ def compute_group_advantages(rewards: Sequence[float], eps: float = 1e-8) -> Lis
         return [0.0] * len(rewards)
     mean_r = float(np.mean(arr))
     return [float(r - mean_r) for r in arr]
+
+
+def compute_batch_advantages(rewards: Sequence[float], eps: float = 1e-8) -> List[float]:
+    """REINFORCE++ global batch score centering: A_i = (r_i - mean_batch) / (std_batch + eps).
+
+    Produces nonzero advantages even when every individual prompt group is all-0 or all-1
+    (bimodal prompt difficulty), as long as the full batch contains both successes and failures.
+    """
+    if not rewards:
+        return []
+    arr = np.asarray(rewards, dtype=np.float64)
+    std = float(np.std(arr))
+    if std < eps:
+        return [0.0] * len(rewards)
+    mean_r = float(np.mean(arr))
+    return [float((r - mean_r) / (std + eps)) for r in arr]
 
 
 def build_gated_sft_weights(
@@ -567,7 +592,13 @@ def run_arm_grpo(
         if full_seqs:
             _with_backoff(
                 lambda: sess.forward_backward_rl(
-                    tc, p_lens, full_seqs, comp_lps, advs, note=f"grpo:rl_s{step}"
+                    tc,
+                    p_lens,
+                    full_seqs,
+                    comp_lps,
+                    advs,
+                    loss_fn=args.rl_loss_fn,
+                    note=f"grpo:rl_s{step}",
                 )
             )
             _with_backoff(lambda: sess.optim_step(tc, learning_rate=args.rl_lr))
@@ -605,6 +636,245 @@ def run_arm_grpo(
     )
     return {
         "arm": "grpo",
+        "wall_clock_sec": round(time.time() - t0, 2),
+        "eval": eval_metrics,
+        "train_steps": step_logs,
+    }
+
+
+def run_arm_grpo_dapo(
+    sess: BudgetedTinkerSession,
+    train_tasks: Sequence[MathTask],
+    eval_tasks: Sequence[MathTask],
+    *,
+    args: argparse.Namespace,
+    out_dir: Path,
+) -> Dict[str, Any]:
+    """DAPO-style dynamic-sampling GRPO: keeps sampling prompts until nonzero-variance groups fill the batch."""
+    t0 = time.time()
+    tc = _with_backoff(lambda: sess.create_lora_training_client(rank=args.lora_rank, seed=args.seed))
+    sampler = sess.create_sampling_client()
+    rng = np.random.default_rng(args.seed)
+    step_log_path = out_dir / "steps_grpo_dapo.jsonl"
+    step_log_path.write_text("")
+    step_logs: List[Dict[str, Any]] = []
+    max_rounds = 4
+
+    for step in range(args.teacher_steps):
+        p_lens: List[int] = []
+        full_seqs: List[List[int]] = []
+        comp_lps: List[List[float]] = []
+        advs: List[float] = []
+        all_rewards: List[float] = []
+        all_lens: List[int] = []
+        n_nonzero_groups = 0
+        rounds_used = 0
+        target_groups = min(args.prompts_per_step, len(train_tasks))
+
+        for rd in range(max_rounds):
+            if n_nonzero_groups >= target_groups:
+                break
+            rounds_used += 1
+            batch_indices = rng.choice(
+                len(train_tasks), size=target_groups, replace=False
+            )
+            batch_tasks = [train_tasks[int(i)] for i in batch_indices]
+            prompts = [
+                render_chat_prompt(
+                    sess.renderer, [{"role": "user", "content": build_student_prompt(t.problem)}]
+                )
+                for t in batch_tasks
+            ]
+            groups = _with_backoff(
+                lambda ps=prompts, r=rd: sess.sample_batch(
+                    sampler,
+                    ps,
+                    num_samples=args.group_size,
+                    max_tokens=args.student_max_tokens,
+                    temperature=args.train_temperature,
+                    note=f"grpo_dapo:s{step}r{r}",
+                )
+            )
+            for task, p_toks, grp in zip(batch_tasks, prompts, groups):
+                rewards = [verify_answer(r.text, task.gold_answer) for r in grp]
+                all_rewards.extend(rewards)
+                all_lens.extend(len(r.tokens) for r in grp)
+                g_advs = compute_group_advantages(rewards)
+                if any(abs(a) > 1e-8 for a in g_advs):
+                    n_nonzero_groups += 1
+                    for r, a in zip(grp, g_advs):
+                        if len(r.tokens) > 0 and len(r.logprobs) == len(r.tokens):
+                            p_lens.append(len(p_toks))
+                            full_seqs.append(list(p_toks) + list(r.tokens))
+                            comp_lps.append(list(r.logprobs))
+                            advs.append(a)
+                    if n_nonzero_groups >= target_groups:
+                        break
+
+        updated = False
+        if full_seqs:
+            _with_backoff(
+                lambda: sess.forward_backward_rl(
+                    tc,
+                    p_lens,
+                    full_seqs,
+                    comp_lps,
+                    advs,
+                    loss_fn=args.rl_loss_fn,
+                    note=f"grpo_dapo:rl_s{step}",
+                )
+            )
+            _with_backoff(lambda: sess.optim_step(tc, learning_rate=args.rl_lr))
+            sampler = _get_updated_sampler(tc, name=f"grpo-dapo-step-{step}")
+            updated = True
+
+        entry = {
+            "step": step,
+            "train_acc": float(np.mean(all_rewards)) if all_rewards else 0.0,
+            "mean_tokens": float(np.mean(all_lens)) if all_lens else 0.0,
+            "nonzero_groups": n_nonzero_groups,
+            "rounds_used": rounds_used,
+            "n_datums": len(full_seqs),
+            "updated": updated,
+        }
+        step_logs.append(entry)
+        with step_log_path.open("a") as f:
+            f.write(json.dumps(entry) + "\n")
+        print(
+            f"[grpo_dapo step {step}] acc={entry['train_acc']:.3f} "
+            f"nonzero={n_nonzero_groups}/{target_groups} (rounds={rounds_used}) "
+            f"len={entry['mean_tokens']:.0f} updated={updated}",
+            flush=True,
+        )
+
+    eval_metrics, eval_samples = evaluate_student(
+        sess,
+        sampler,
+        eval_tasks,
+        num_samples=args.eval_samples,
+        max_tokens=args.student_max_tokens,
+        temperature=args.eval_temperature,
+        arm_name="grpo_dapo",
+    )
+    (out_dir / "eval_samples_grpo_dapo.jsonl").write_text(
+        "\n".join(json.dumps(s) for s in eval_samples) + "\n"
+    )
+    return {
+        "arm": "grpo_dapo",
+        "wall_clock_sec": round(time.time() - t0, 2),
+        "eval": eval_metrics,
+        "train_steps": step_logs,
+    }
+
+
+def run_arm_reinforce_pp(
+    sess: BudgetedTinkerSession,
+    train_tasks: Sequence[MathTask],
+    eval_tasks: Sequence[MathTask],
+    *,
+    args: argparse.Namespace,
+    out_dir: Path,
+) -> Dict[str, Any]:
+    """REINFORCE++ baseline: global batch score centering + std normalization across all rollouts."""
+    t0 = time.time()
+    tc = _with_backoff(lambda: sess.create_lora_training_client(rank=args.lora_rank, seed=args.seed))
+    sampler = sess.create_sampling_client()
+    rng = np.random.default_rng(args.seed)
+    step_log_path = out_dir / "steps_reinforce_pp.jsonl"
+    step_log_path.write_text("")
+    step_logs: List[Dict[str, Any]] = []
+
+    for step in range(args.teacher_steps):
+        batch_indices = rng.choice(
+            len(train_tasks), size=min(args.prompts_per_step, len(train_tasks)), replace=False
+        )
+        batch_tasks = [train_tasks[int(i)] for i in batch_indices]
+        prompts = [
+            render_chat_prompt(
+                sess.renderer, [{"role": "user", "content": build_student_prompt(t.problem)}]
+            )
+            for t in batch_tasks
+        ]
+        groups = _with_backoff(
+            lambda: sess.sample_batch(
+                sampler,
+                prompts,
+                num_samples=args.group_size,
+                max_tokens=args.student_max_tokens,
+                temperature=args.train_temperature,
+                note=f"reinforce_pp:s{step}",
+            )
+        )
+
+        flat_items: List[Tuple[List[int], SampledRollout, float]] = []
+        for task, p_toks, grp in zip(batch_tasks, prompts, groups):
+            for r in grp:
+                rew = verify_answer(r.text, task.gold_answer)
+                flat_items.append((p_toks, r, rew))
+
+        all_rewards = [x[2] for x in flat_items]
+        all_lens = [len(x[1].tokens) for x in flat_items]
+        batch_advs = compute_batch_advantages(all_rewards)
+
+        p_lens: List[int] = []
+        full_seqs: List[List[int]] = []
+        comp_lps: List[List[float]] = []
+        advs: List[float] = []
+        if any(abs(a) > 1e-8 for a in batch_advs):
+            for (p_toks, r, _rew), a in zip(flat_items, batch_advs):
+                if len(r.tokens) > 0 and len(r.logprobs) == len(r.tokens):
+                    p_lens.append(len(p_toks))
+                    full_seqs.append(list(p_toks) + list(r.tokens))
+                    comp_lps.append(list(r.logprobs))
+                    advs.append(a)
+
+        updated = False
+        if full_seqs:
+            _with_backoff(
+                lambda: sess.forward_backward_rl(
+                    tc,
+                    p_lens,
+                    full_seqs,
+                    comp_lps,
+                    advs,
+                    loss_fn=args.rl_loss_fn,
+                    note=f"reinforce_pp:rl_s{step}",
+                )
+            )
+            _with_backoff(lambda: sess.optim_step(tc, learning_rate=args.rl_lr))
+            sampler = _get_updated_sampler(tc, name=f"reinforce-pp-step-{step}")
+            updated = True
+
+        entry = {
+            "step": step,
+            "train_acc": float(np.mean(all_rewards)) if all_rewards else 0.0,
+            "mean_tokens": float(np.mean(all_lens)) if all_lens else 0.0,
+            "n_datums": len(full_seqs),
+            "updated": updated,
+        }
+        step_logs.append(entry)
+        with step_log_path.open("a") as f:
+            f.write(json.dumps(entry) + "\n")
+        print(
+            f"[reinforce_pp step {step}] acc={entry['train_acc']:.3f} "
+            f"datums={len(full_seqs)} len={entry['mean_tokens']:.0f} updated={updated}",
+            flush=True,
+        )
+
+    eval_metrics, eval_samples = evaluate_student(
+        sess,
+        sampler,
+        eval_tasks,
+        num_samples=args.eval_samples,
+        max_tokens=args.student_max_tokens,
+        temperature=args.eval_temperature,
+        arm_name="reinforce_pp",
+    )
+    (out_dir / "eval_samples_reinforce_pp.jsonl").write_text(
+        "\n".join(json.dumps(s) for s in eval_samples) + "\n"
+    )
+    return {
+        "arm": "reinforce_pp",
         "wall_clock_sec": round(time.time() - t0, 2),
         "eval": eval_metrics,
         "train_steps": step_logs,
@@ -776,10 +1046,11 @@ def run_arm_prl(
         acc_flags: List[int] = []
         total_toks_all: List[int] = []
 
+        implicit_think = model_uses_implicit_think(sess.model_id)
         for g_idx, (task, grp) in enumerate(zip(batch_tasks, groups)):
             for r_idx, rollout in enumerate(grp):
                 total_toks_all.append(len(rollout.tokens))
-                parsed = parse_pedagogical_output(rollout.text)
+                parsed = parse_pedagogical_output(rollout.text, implicit_think=implicit_think)
                 tag_flags.append(int(parsed.has_student_thinking))
                 is_correct = (
                     parsed.has_student_thinking
@@ -851,6 +1122,7 @@ def run_arm_prl(
                     full_seqs,
                     comp_lps,
                     advs,
+                    loss_fn=args.rl_loss_fn,
                     note=f"{arm_name}:t_rl_s{step}",
                 )
             )
@@ -911,12 +1183,13 @@ def run_arm_prl(
         )
     )
 
+    implicit_think = model_uses_implicit_think(sess.model_id)
     demo_candidates: List[Tuple[MathTask, str, str, str]] = []
     total_gen = 0
     for task, grp in zip(train_tasks, demo_groups):
         for r in grp:
             total_gen += 1
-            parsed = parse_pedagogical_output(r.text)
+            parsed = parse_pedagogical_output(r.text, implicit_think=implicit_think)
             if (
                 parsed.has_student_thinking
                 and parsed.extracted_answer is not None
@@ -1041,6 +1314,12 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--train-temperature", type=float, default=0.8)
     p.add_argument("--eval-temperature", type=float, default=0.7)
     p.add_argument("--lora-rank", type=int, default=16)
+    p.add_argument(
+        "--rl-loss-fn",
+        default="ppo",
+        choices=["ppo", "importance_sampling", "cispo", "gspo", "stable_reinforce"],
+        help="Tinker RL loss function (ppo clips importance ratios cleanly)",
+    )
     p.add_argument("--rl-lr", type=float, default=1e-4)
     p.add_argument("--sft-lr", type=float, default=2e-4)
     p.add_argument("--sft-epochs", type=int, default=3)
@@ -1137,6 +1416,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                 )
             elif arm == "grpo":
                 arm_res = run_arm_grpo(sess, train_tasks, eval_tasks, args=args, out_dir=out_dir)
+            elif arm == "grpo_dapo":
+                arm_res = run_arm_grpo_dapo(sess, train_tasks, eval_tasks, args=args, out_dir=out_dir)
+            elif arm == "reinforce_pp":
+                arm_res = run_arm_reinforce_pp(sess, train_tasks, eval_tasks, args=args, out_dir=out_dir)
             elif arm == "naive_priv_sft":
                 arm_res = run_arm_naive_priv_sft(
                     sess, base_sampler, train_tasks, eval_tasks, args=args, out_dir=out_dir

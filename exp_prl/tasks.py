@@ -219,17 +219,24 @@ def build_pedagogical_teacher_prompt(problem: str, gold_answer: str) -> str:
         "You are a teacher. You are given a math problem AND its correct final answer. "
         "A student will see only the problem, never the answer, and must learn to solve it "
         "from the reasoning you write.\n"
-        "Think privately first (keep your private thoughts brief): work out how to justify "
-        "the answer, and how a student who has not seen it would arrive at it.\n"
+        "Think privately first (keep your private thoughts concise, under 250 words): "
+        "work out how to justify the answer, and how a student who has not seen it would arrive at it.\n"
         "Then write your reply in exactly two parts:\n"
-        "1. A <student_thinking>...</student_thinking> block containing the reasoning the "
-        "student should have -- written in the student's own voice, as if the student were "
-        "working the problem out themselves, deriving the answer rather than being told it. "
+        "1. A student thinking block wrapped in an opening <student_thinking> tag and closing "
+        "</student_thinking> tag containing the full step-by-step reasoning the student should have -- "
+        "written in the student's own voice, as if the student were working the problem out themselves, "
+        "deriving the answer rather than being told it. "
         "Never mention the teacher, the hint, or that the answer was given.\n"
         "2. After the closing tag, the final answer as a number prefixed with '#### '.\n\n"
         f"Problem:\n{problem}\n\n"
         f"The correct final answer is {gold_answer}."
     )
+
+
+def model_uses_implicit_think(model_id: str) -> bool:
+    """True when the model's completion chat template ends with an open <think> tag."""
+    mid = model_id.lower()
+    return any(k in mid for k in ("qwen3.5", "qwen3.6", "qwen3.8", "qwen4", "nemotron-3"))
 
 
 # ---------------------------------------------------------------------------
@@ -257,13 +264,16 @@ def _strip_special_markers(text: str) -> str:
     return text.strip()
 
 
-def split_thinking_and_content(text: str) -> Tuple[str, str]:
+def split_thinking_and_content(
+    text: str, *, implicit_think: bool = False
+) -> Tuple[str, str]:
     """Split raw model output into (thinking, visible_content).
 
     Cleanly handles:
       - Inkling2: <|message_model|><|content_thinking|>...<|end_message|><|message_model|><|content_text|>...
       - Qwen3.5 / Qwen4 / Nemotron3: <think>...</think>... OR implicit opening <think> where raw completion
-        contains `...thinking...</think>visible`.
+        contains `...thinking...</think>visible` (if implicit_think=True and `</think>` never appears,
+        the entire text is treated as unclosed private thinking so visible_content is empty).
       - Plain text without thinking tags.
     """
     if not text:
@@ -309,16 +319,26 @@ def split_thinking_and_content(text: str) -> Tuple[str, str]:
         thinking = _strip_special_markers(text[idx + len("<think>") :])
         return thinking, ""
 
-    # 4. Plain text
+    # 4. Unclosed implicit thinking (prompt ended with <think> and model truncated before </think>)
+    if implicit_think:
+        return _strip_special_markers(text), ""
+
+    # 5. Plain text
     return "", _strip_special_markers(text)
 
 
-def parse_pedagogical_output(text: str) -> ParsedPedagogicalOutput:
+def parse_pedagogical_output(
+    text: str, *, implicit_think: bool = False, min_student_chars: int = 12
+) -> ParsedPedagogicalOutput:
     """Parse a Pedagogical Thinking teacher rollout into private thinking + student demo."""
-    private_thinking, visible_content = split_thinking_and_content(text)
-    match = _STUDENT_THINKING_RE.search(visible_content)
-    if match:
+    private_thinking, visible_content = split_thinking_and_content(
+        text, implicit_think=implicit_think
+    )
+    matches = list(_STUDENT_THINKING_RE.finditer(visible_content))
+    for match in reversed(matches):
         student_thinking = match.group(1).strip()
+        if len(student_thinking.strip(" .\n\t")) < min_student_chars:
+            continue
         after_tag = visible_content[match.end() :].strip()
         ans = extract_answer(after_tag)
         return ParsedPedagogicalOutput(
@@ -326,7 +346,7 @@ def parse_pedagogical_output(text: str) -> ParsedPedagogicalOutput:
             visible_content=visible_content,
             student_thinking=student_thinking,
             after_tag_content=after_tag,
-            has_student_thinking=bool(student_thinking),
+            has_student_thinking=True,
             extracted_answer=ans,
         )
     return ParsedPedagogicalOutput(
