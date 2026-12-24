@@ -741,8 +741,10 @@ def run_arm_grpo_dapo(
             )
             batch_tasks = [train_tasks[int(i)] for i in batch_indices]
             prompts = [
-                render_chat_prompt(
-                    sess.renderer, [{"role": "user", "content": build_student_prompt(t.problem)}]
+                render_student_prompt_tokens(
+                    sess.renderer,
+                    build_student_prompt(t.problem),
+                    student_no_think=args.student_no_think,
                 )
                 for t in batch_tasks
             ]
