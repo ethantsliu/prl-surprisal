@@ -1,5 +1,5 @@
 [project]
-name = "tinker-surprisal-lab"
+name = "prl-surprisal"
 version = "0.1.0"
 description = "Pedagogical RL and surprisal-gated continued pretraining experiments on Tinker"
 authors = [
@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
-tinker-surprisal-lab = "tinker_surprisal_lab:main"
+prl-surprisal = "prl_surprisal:main"
 
 [build-system]
 requires = ["uv_build>=0.12.10,<0.13.0"]

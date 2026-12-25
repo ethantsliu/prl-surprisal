@@ -1,4 +1,4 @@
-# tinker-surprisal-lab
+# prl-surprisal
 
 Experiments testing [Pedagogical RL (PRL)](https://oasys-lab.org/papers/pedagogical-rl.pdf) against modern on-policy RL baselines (GRPO, DAPO dynamic sampling, REINFORCE++) and porting PRL's token-surprisal gate to continued pretraining (CPT) against RHO-1 and uniform CPT.
 

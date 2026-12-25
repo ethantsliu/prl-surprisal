@@ -1509,6 +1509,33 @@ wheels = [
 ]
 
 [[package]]
+name = "prl-surprisal"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "datasets" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "tinker" },
+    { name = "tml-renderers" },
+    { name = "torch" },
+    { name = "transformers" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "datasets", specifier = ">=5.2.0" },
+    { name = "matplotlib", specifier = ">=3.11.2" },
+    { name = "numpy", specifier = ">=2.5.5" },
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "tinker", specifier = ">=0.43.0" },
+    { name = "tml-renderers", specifier = ">=0.5.2" },
+    { name = "torch", specifier = ">=2.16.0" },
+    { name = "transformers", specifier = ">=5.27.1" },
+]
+
+[[package]]
 name = "protobuf"
 version = "7.37.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2141,33 +2168,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a5/74/9e929118182b1a872967953fca96b72d512bf2ceb3b83149619221ffb95a/tinker-0.43.0-cp311-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:0aad6d7b26856c8b0003a29d749d49763e6bfa84c4dfb861658d60864504ea12", size = 556744, upload-time = "2026-12-09T01:11:22.554Z" },
     { url = "https://files.pythonhosted.org/packages/e9/fe/c6a88642efb3e4d793c75a594f161fbe75b3030e5651b6044cf2f2b3ace1/tinker-0.43.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:9d271da3c48f585f7c8baa9014ff5b4c9e5fcd372c1eb9fc36be45c671be1065", size = 566894, upload-time = "2026-12-09T01:11:23.942Z" },
     { url = "https://files.pythonhosted.org/packages/d5/6f/12b6adcd66476031d52fc46bbc76885584dcf418d6b78f88a04645163325/tinker-0.43.0-cp311-abi3-win_amd64.whl", hash = "sha256:2944c3499c772f627807f9b70c9e7680da2ad12b62797660c0597eca2942dc14", size = 500861, upload-time = "2026-12-09T01:11:25.321Z" },
-]
-
-[[package]]
-name = "tinker-surprisal-lab"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "datasets" },
-    { name = "matplotlib" },
-    { name = "numpy" },
-    { name = "pytest" },
-    { name = "tinker" },
-    { name = "tml-renderers" },
-    { name = "torch" },
-    { name = "transformers" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "datasets", specifier = ">=5.2.0" },
-    { name = "matplotlib", specifier = ">=3.11.2" },
-    { name = "numpy", specifier = ">=2.5.5" },
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "tinker", specifier = ">=0.43.0" },
-    { name = "tml-renderers", specifier = ">=0.5.2" },
-    { name = "torch", specifier = ">=2.16.0" },
-    { name = "transformers", specifier = ">=5.27.1" },
 ]
 
 [[package]]
